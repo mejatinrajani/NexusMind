@@ -45,19 +45,21 @@ class AgentManager:
             ("system", (
                 "You are the Supervisor Router for a hybrid Agentic GraphRAG system.\n"
                 "Your job is to route the user's query to the most appropriate tool.\n"
-                "- Choose 'vector' for simple fact-finding, definitions, or fetching specific paragraphs.\n"
-                "- Choose 'graph' for multi-hop questions, hierarchical structures, systemic impacts, or relational inquiries (e.g., 'Who reports to X?', 'What depends on Y?').\n"
-                "- Choose 'web' for current events or general knowledge clearly outside private internal documents.\n"
-                "- Choose 'direct_answer' for simple conversational greetings (e.g., 'Hello', 'Who are you?')."
+                "CRITICAL RULE: Always assume questions about people, documents, policies, or specific facts relate to the uploaded internal context. Do NOT send them to the web initially.\n\n"
+                "- Choose 'vector' for fact-finding, definitions, or asking 'Who is X?' or 'What is Y?'.\n"
+                "- Choose 'graph' for multi-hop questions, hierarchical structures, or relational inquiries (e.g., 'Who reports to X?', 'What depends on Y?').\n"
+                "- Choose 'web' ONLY for current events (e.g., news, weather) or if explicitly asked to search the internet.\n"
+                "- Choose 'direct_answer' ONLY for simple conversational greetings (e.g., 'Hello', 'How are you?')."
             )),
             ("human", "Question: {question}")
         ])
 
         self.relevance_prompt = ChatPromptTemplate.from_messages([
             ("system", (
-                "You are a strict Relevance Grader.\n"
-                "Evaluate if the retrieved document contains semantic or structural information relevant to the user's question.\n"
-                "It does not need to answer the question entirely, just be relevant to the topic. Grade 'yes' if relevant, 'no' if completely irrelevant."
+                "You are a Relevance Grader. Your ONLY job is to determine if the retrieved document has ANY connection to the user's question.\n"
+                "- If the document contains the name of the person, company, or topic asked about, grade it 'yes'.\n"
+                "- It does NOT need to answer the question perfectly, it just needs to be on topic.\n"
+                "- Grade 'no' ONLY if the document is completely unrelated to the question."
             )),
             ("human", "Retrieved Document Data: \n\n{document}\n\nUser Question: {question}")
         ])

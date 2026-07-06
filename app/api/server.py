@@ -12,6 +12,7 @@ from app.ingestion.parser import UniversalParser
 from app.ingestion.extractor import GraphExtractor
 from app.database.chroma_client import ChromaManager
 from app.core.graph import GraphEngine
+from app.database.hybrid_router import HybridRouter 
 from dotenv import load_dotenv
 logger = setup_logger("api.server")
 
@@ -61,11 +62,9 @@ class BotCreateRequest(BaseModel):
     name: str
     system_prompt: str
 
-# --- Background Worker Implementation ---
 def process_uploaded_document(file_path: str, chatbot_id: str, original_filename: str):
     """
     Background worker that extracts text, embeds vectors, and builds the knowledge graph.
-    Runs asynchronously without blocking the user's web request.
     """
     logger.info(f"Starting background ingestion for file: {original_filename} into chatbot: {chatbot_id}")
     
@@ -78,33 +77,21 @@ def process_uploaded_document(file_path: str, chatbot_id: str, original_filename
             logger.warning(f"No text extracted from {original_filename}. Ingestion aborted.")
             return
 
-        # 2. Access our thread-safe database connections
-        chroma_mgr = ChromaManager()
+        # 2. Access the hybrid extractor (handles BOTH Neo4j and ChromaDB safely)
         graph_extractor = GraphExtractor()
         
-        texts = []
-        metadatas = []
-        ids = []
-        
         # 3. Process each chunk
+        successful_chunks = 0
         for chunk in chunks:
-            # Store data arrays for bulk vector insertion
-            texts.append(chunk["text"])
-            metadatas.append(chunk["metadata"])
-            ids.append(chunk["id"])
-            
-            # Extract Entities/Relationships and write to Neo4j instantly
-            graph_extractor.write_chunk_to_graph(chatbot_id=chatbot_id, chunk_data=chunk)
-            
-        # 4. Commit embeddings to Vector Store in bulk
-        chroma_mgr.add_documents(
-            chatbot_id=chatbot_id,
-            texts=texts,
-            metadatas=metadatas,
-            ids=ids
-        )
+            # write_chunk_to_graph now handles the try/except for BOTH databases.
+            # It returns True if at least ONE database succeeded.
+            success = graph_extractor.write_chunk_to_graph(chatbot_id=chatbot_id, chunk_data=chunk)
+            if success:
+                successful_chunks += 1
+            else:
+                logger.error(f"Chunk {chunk['id']} completely failed across both databases.")
         
-        logger.info(f"Ingestion complete for {original_filename}. {len(chunks)} chunks processed.")
+        logger.info(f"Ingestion complete for {original_filename}. {successful_chunks}/{len(chunks)} chunks secured.")
         
     except Exception as e:
         logger.error(f"Background ingestion failed for {original_filename}: {str(e)}", exc_info=True)
@@ -113,6 +100,7 @@ def process_uploaded_document(file_path: str, chatbot_id: str, original_filename
         if os.path.exists(file_path):
             os.remove(file_path)
             logger.info(f"Cleaned up temporary file: {file_path}")
+
 
 def process_batch_documents(file_paths: List[str], chatbot_id: str, original_filenames: List[str]):
     """Background worker that processes files and tracks sync status."""
@@ -239,26 +227,43 @@ async def get_bot_sync_status(chatbot_id: str):
         return {"status": "processing"}
     return {"status": "idle"}   
     
+
+
+
 @app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat_with_agent(request: ChatRequest):
     """
-    Executes the multi-agent LangGraph pipeline to answer a user's question.
+    Executes the Hybrid Router to gather context, then hands off to LangGraph to reason and answer.
     """
     logger.info(f"Chat request received for chatbot '{request.chatbot_id}': {request.question}")
     
-    engine = GraphEngine()
-    
-    # Initialize the memory state dictionary for LangGraph
-    initial_state = {
-        "question": request.question,
-        "chatbot_id": request.chatbot_id,
-        "datasource": "",
-        "documents": "",
-        "steps": ["received_query"],
-        "generation": ""
-    }
-    
     try:
+        # 1. 🚀 Hit the Hybrid Router FIRST to get Graph/Vector context securely
+        router = HybridRouter()
+        context, router_trace, active_mode = router.retrieve_context(request.chatbot_id, request.question)
+        
+        # 2. 🛡️ Inject Anti-Hallucination Guardrail if Graph is offline
+        final_question = request.question
+        if active_mode == "vector_fallback":
+            final_question += (
+                "\n\n[SYSTEM OVERRIDE - CRITICAL]: You are currently reading from flat vector fragments because the relational Graph is offline. "
+                "Do NOT assume structural connections between entities. If the answer is not explicitly in the context, say: "
+                "'I am operating in localized backup mode and cannot confirm that information.'"
+            )
+
+        # 3. Initialize LangGraph Engine
+        engine = GraphEngine()
+        
+        # 4. Inject the gathered context and trace path directly into LangGraph's memory state
+        initial_state = {
+            "question": final_question,
+            "chatbot_id": request.chatbot_id,
+            "datasource": active_mode,         # Lets LangGraph know if we are in Graph or Vector mode
+            "documents": context,              # <--- Inject the hybrid context here!
+            "steps": ["received_query"] + router_trace, # <--- Appends the routing trace to the UI terminal
+            "generation": ""
+        }
+        
         # Execute the stateful graph loop
         final_state = engine.workflow.invoke(initial_state)
         
