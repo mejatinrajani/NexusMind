@@ -14,6 +14,7 @@ from app.database.chroma_client import ChromaManager
 from app.core.graph import GraphEngine
 from app.database.hybrid_router import HybridRouter 
 from dotenv import load_dotenv
+import time
 logger = setup_logger("api.server")
 
 # --- Initialize the ASGI Application ---
@@ -274,3 +275,14 @@ async def chat_with_agent(request: ChatRequest):
     except Exception as e:
         logger.error(f"Chat execution failed: {str(e)}")
         raise HTTPException(status_code=500, detail="Agent execution failed.")
+    
+
+
+@app.get("/api/v1/health")
+async def health_check():
+    """Dedicated endpoint for cron jobs and uptime monitors."""
+    return {
+        "status": "active",
+        "service": "NexusMind Backend",
+        "timestamp": time.time()
+    }
