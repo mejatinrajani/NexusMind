@@ -12,16 +12,22 @@ class UniversalParser:
     """
     Tier 3 Enterprise Parser using AWS Textract.
     Offloads OCR and layout parsing to the cloud for maximum speed and accuracy.
+    Now equipped with Parent-Child chunking for high-precision Advanced RAG.
     """
     
-    def __init__(self, chunk_size: int = 700, chunk_overlap: int = 50):
+    def __init__(self, parent_chunk_size: int = 1200, parent_overlap: int = 100, child_chunk_size: int = 250, child_overlap: int = 25):
         # Initialize AWS Textract Client
         self.textract_client = boto3.client('textract')
         
-        # Fallback to standard chunking since Textract returns raw block lines
-        self.text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
+        # 🚀 Advanced RAG: Parent-Child Splitting
+        self.parent_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=parent_chunk_size,
+            chunk_overlap=parent_overlap,
+            separators=["\n\n", "\n", ".", " ", ""]
+        )
+        self.child_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=child_chunk_size,
+            chunk_overlap=child_overlap,
             separators=["\n\n", "\n", ".", " ", ""]
         )
 
@@ -101,19 +107,28 @@ class UniversalParser:
     def _chunk_pages(self, pages: List[Dict[str, Any]], filename: str) -> List[Dict[str, Any]]:
         chunks = []
         for page_data in pages:
-            text_splits = self.text_splitter.split_text(page_data["text"])
-            for i, chunk_text in enumerate(text_splits):
-                chunk_id = f"{filename}_p{page_data['page']}_c{i}"
-                chunks.append({
-                    "id": chunk_id,
-                    "text": chunk_text,
-                    "metadata": {
-                        "source": filename,
-                        "page": page_data["page"],
-                        "chunk_index": i,
-                        "chunk_id": chunk_id
-                    }
-                })
+            # 1. Create large parent chunks
+            parent_splits = self.parent_splitter.split_text(page_data["text"])
+            
+            for p_idx, parent_text in enumerate(parent_splits):
+                parent_id = f"{filename}_p{page_data['page']}_parent{p_idx}"
                 
-        logger.info(f"Successfully chunked {len(chunks)} vectors from {filename}")
+                # 2. Create tiny child chunks from the parent
+                child_splits = self.child_splitter.split_text(parent_text)
+                
+                for c_idx, child_text in enumerate(child_splits):
+                    chunk_id = f"{parent_id}_child{c_idx}"
+                    chunks.append({
+                        "id": chunk_id,
+                        "text": child_text, # The tiny chunk gets vectorized for precise matching
+                        "metadata": {
+                            "source": filename,
+                            "page": page_data["page"],
+                            "chunk_id": chunk_id,
+                            "parent_id": parent_id,
+                            "parent_text": parent_text # 🚀 The LLM reads the full parent text!
+                        }
+                    })
+                
+        logger.info(f"Successfully chunked {len(chunks)} small-to-big vectors from {filename}")
         return chunks

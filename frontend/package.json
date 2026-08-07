@@ -11,6 +11,9 @@
   },
   "dependencies": {
     "appwrite": "^26.1.0",
+    "force-graph": "^1.51.4",
+    "lucide-react": "^1.30.0",
+    "ogl": "^1.0.11",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
   },

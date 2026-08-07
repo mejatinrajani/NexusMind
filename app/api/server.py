@@ -8,12 +8,15 @@ from app.database.sql_client import init_db, create_or_update_bot
 from app.config import settings
 from app.logger import setup_logger
 import logging
+import hashlib
+from cachetools import LRUCache
 from app.ingestion.parser import UniversalParser
 from app.ingestion.extractor import GraphExtractor
 from app.database.chroma_client import ChromaManager
 from app.core.graph import GraphEngine
 from app.database.hybrid_router import HybridRouter 
 from dotenv import load_dotenv
+from app.database.neo4j_client import Neo4jManager
 import time
 logger = setup_logger("api.server")
 
@@ -50,6 +53,13 @@ class EndpointFilter(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(EndpointFilter())
 
 
+query_cache = LRUCache(maxsize=100)
+
+def generate_cache_key(chatbot_id: str, question: str) -> str:
+    """Creates a unique hash for a chatbot query."""
+    clean_query = question.lower().strip()
+    return hashlib.md5(f"{chatbot_id}_{clean_query}".encode()).hexdigest()
+
 class ChatRequest(BaseModel):
     chatbot_id: str
     question: str
@@ -57,6 +67,10 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     reasoning_path: List[str]
+    datasource: str  
+    graph_active: bool
+    vector_active: bool    
+    is_verified: bool
 
 class BotCreateRequest(BaseModel):
     chatbot_id: str
@@ -230,59 +244,158 @@ async def get_bot_sync_status(chatbot_id: str):
     
 
 
-
 @app.post("/api/v1/chat", response_model=ChatResponse)
 async def chat_with_agent(request: ChatRequest):
-    """
-    Executes the Hybrid Router to gather context, then hands off to LangGraph to reason and answer.
-    """
     logger.info(f"Chat request received for chatbot '{request.chatbot_id}': {request.question}")
     
-    try:
-        # 1. 🚀 Hit the Hybrid Router FIRST to get Graph/Vector context securely
-        router = HybridRouter()
-        context, router_trace, active_mode = router.retrieve_context(request.chatbot_id, request.question)
-        
-        # 2. 🛡️ Inject Anti-Hallucination Guardrail if Graph is offline
-        final_question = request.question
-        if active_mode == "vector_fallback":
-            final_question += (
-                "\n\n[SYSTEM OVERRIDE - CRITICAL]: You are currently reading from flat vector fragments because the relational Graph is offline. "
-                "Do NOT assume structural connections between entities. If the answer is not explicitly in the context, say: "
-                "'I am operating in localized backup mode and cannot confirm that information.'"
-            )
+    # 1. 🚀 Semantic Cache Check
+    cache_key = generate_cache_key(request.chatbot_id, request.question)
+    if cache_key in query_cache:
+        logger.info("Semantic Cache Hit! Returning instant response.")
+        cached_data = query_cache[cache_key]
+        return ChatResponse(
+            answer=cached_data["answer"],
+            reasoning_path=["semantic_cache_hit"],
+            datasource=cached_data["datasource"],
+            graph_active=True,
+            vector_active=True,
+            is_verified=cached_data.get("is_verified", True) # <--- Added missing field for cache
+        )
 
-        # 3. Initialize LangGraph Engine
-        engine = GraphEngine()
-        
-        # 4. Inject the gathered context and trace path directly into LangGraph's memory state
-        initial_state = {
-            "question": final_question,
-            "chatbot_id": request.chatbot_id,
-            "datasource": active_mode,         # Lets LangGraph know if we are in Graph or Vector mode
-            "documents": context,              # <--- Inject the hybrid context here!
-            "steps": ["received_query"] + router_trace, # <--- Appends the routing trace to the UI terminal
-            "generation": ""
-        }
-        
-        # Execute the stateful graph loop
+    # 2. Normal Execution
+    neo4j_mgr = Neo4jManager()
+    graph_is_online = neo4j_mgr.driver is not None
+    engine = GraphEngine()
+    
+    initial_state = {
+        "question": request.question,
+        "chatbot_id": request.chatbot_id,
+        "datasource": "",
+        "documents": "",
+        "steps": ["received_query"],
+        "generation": ""
+    }
+    
+    try:
         final_state = engine.workflow.invoke(initial_state)
         
-        return ChatResponse(
-            answer=final_state.get("generation", "Error generating answer."),
-            reasoning_path=final_state.get("steps", [])
-        )
+        # FIX: Explicitly define the variable HERE before putting it in the dictionary
+        # Note: If your GraphEngine doesn't output 'is_verified' in final_state yet, this safely defaults to False.
+        is_verified_by_agent = final_state.get("is_verified", False)
+        
+        response_data = {
+            "answer": final_state.get("generation", "Error generating answer."),
+            "reasoning_path": final_state.get("steps", []),
+            "datasource": final_state.get("datasource", "vector"),
+            "graph_active": graph_is_online,
+            "vector_active": True,
+            "is_verified": is_verified_by_agent # <--- Variable is now defined and mapped
+        }
+        
+        # Save to cache
+        query_cache[cache_key] = response_data
+        
+        return ChatResponse(**response_data)
+        
     except Exception as e:
         logger.error(f"Chat execution failed: {str(e)}")
         raise HTTPException(status_code=500, detail="Agent execution failed.")
     
 
 
+@app.get("/api/v1/bots/{chatbot_id}/graph")
+async def get_bot_graph(chatbot_id: str):
+    """
+    Retrieves the knowledge graph nodes and relationships stored in Neo4j for a given chatbot.
+    """
+    logger.info(f"Fetching graph topology for chatbot: {chatbot_id}")
+    
+    try:
+        neo4j_mgr = Neo4jManager()
+        if not neo4j_mgr.driver:
+            logger.warning(f"Neo4j driver offline when querying graph for {chatbot_id}.")
+            return {"nodes": [], "links": []}
+
+        # Cypher query to fetch connected entities for this chatbot workspace
+        query = """
+        MATCH (source)-[r]->(target)
+        WHERE source.chatbot_id = $chatbot_id OR r.chatbot_id = $chatbot_id
+        RETURN source, r, target
+        LIMIT 200
+        """
+
+        nodes_dict = {}
+        links_list = []
+
+        with neo4j_mgr.driver.session() as session:
+            result = session.run(query, chatbot_id=chatbot_id)
+            
+            for record in result:
+                src_node = record["source"]
+                tgt_node = record["target"]
+                rel = record["r"]
+
+                # Resolve standard ID for source node
+                src_id = src_node.get("id") or src_node.get("name") or str(src_node.element_id)
+                src_group = list(src_node.labels)[0] if src_node.labels else "Entity"
+
+                if src_id not in nodes_dict:
+                    nodes_dict[src_id] = {
+                        "id": src_id,
+                        "group": src_group
+                    }
+
+                # Resolve standard ID for target node
+                tgt_id = tgt_node.get("id") or tgt_node.get("name") or str(tgt_node.element_id)
+                tgt_group = list(tgt_node.labels)[0] if tgt_node.labels else "Entity"
+
+                if tgt_id not in nodes_dict:
+                    nodes_dict[tgt_id] = {
+                        "id": tgt_id,
+                        "group": tgt_group
+                    }
+
+                # Add link structure expected by force-graph
+                links_list.append({
+                    "source": src_id,
+                    "target": tgt_id,
+                    "label": rel.type
+                })
+
+        return {
+            "nodes": list(nodes_dict.values()),
+            "links": links_list
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to fetch Neo4j graph for {chatbot_id}: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to retrieve graph topology.")
+
+
 @app.get("/api/v1/health")
-async def health_check():
-    """Dedicated endpoint for cron jobs and uptime monitors."""
-    return {
-        "status": "active",
-        "service": "NexusMind Backend",
-        "timestamp": time.time()
+def system_health_check():
+    """Dynamically tests connections to local databases to report real-time status."""
+    status = {
+        "engine": "online",  # FastAPI is running
+        "vector": "offline",
+        "graph": "offline"
     }
+    
+    # 1. Test Neo4j Graph Database
+    try:
+        neo4j_mgr = Neo4jManager()
+        neo4j_mgr.driver.verify_connectivity() # Actually pings the DB!
+        status["graph"] = "online"
+    except Exception as e:
+        status["graph"] = "offline"
+        
+    # 2. Test ChromaDB Vector Database
+    try:
+        chroma_mgr = ChromaManager()
+        # Local Chroma is online if the manager successfully initializes
+        if chroma_mgr.client:
+            status["vector"] = "online"
+    except Exception as e:
+        status["vector"] = "offline"
+        
+    return status

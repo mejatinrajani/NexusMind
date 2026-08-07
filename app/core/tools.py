@@ -1,50 +1,77 @@
-import json
-from typing import List, Dict, Any
+from typing import List
 from langchain_core.tools import tool
 from duckduckgo_search import DDGS
 from neo4j.exceptions import ServiceUnavailable, AuthError
+from flashrank import Ranker, RerankRequest
 from app.database.chroma_client import ChromaManager
 from app.database.neo4j_client import Neo4jManager
 from app.logger import setup_logger
 
 logger = setup_logger("core.tools")
 
+# --- Global FlashRank Instance ---
+# Loads the lightweight cross-encoder model into memory once to prevent startup latency on every query.
+_ranker = None
+
+def get_ranker() -> Ranker:
+    global _ranker
+    if _ranker is None:
+        logger.info("Initializing FlashRank Cross-Encoder model in memory...")
+        _ranker = Ranker(model_name="ms-marco-MiniLM-L-12-v2") 
+    return _ranker
+
 @tool
 def vector_search_tool(query: str, chatbot_id: str) -> str:
     """
     Executes a semantic similarity search across the unstructured document chunks in ChromaDB.
-    Use this tool for fact-retrieval, definitions, and finding specific paragraphs of text.
-    
-    Args:
-        query: The user's specific question or semantic search phrase.
-        chatbot_id: The isolated tenant workspace identifier.
+    Uses a FlashRank Cross-Encoder to re-score and perfectly order the top results.
     """
     logger.info(f"Agent invoked Vector Search for chatbot '{chatbot_id}' with query: '{query}'")
     chroma_mgr = ChromaManager()
     
     try:
-        results = chroma_mgr.similarity_search(chatbot_id=chatbot_id, query=query, limit=5)
+        # 1. Broad Retrieval: Cast a wide net (Top 15 candidates)
+        results = chroma_mgr.similarity_search(chatbot_id=chatbot_id, query=query, limit=15)
         
         if not results:
             return "No relevant semantic context found in the vector database for this query."
             
-        # Format the results into a clean string for the LLM context window
-        formatted_context = "--- Vector Semantic Matches ---\n"
-        for idx, res in enumerate(results):
-            source = res.get("metadata", {}).get("source", "Unknown Document")
-            page = res.get("metadata", {}).get("page", "N/A")
-            formatted_context += f"[Source: {source} | Page: {page}]\n{res['content']}\n\n"
+        # 2. Precision Reranking: Evaluate query and chunks together
+        ranker = get_ranker()
+        passages = [
+            {"id": i, "text": res["content"], "meta": res.get("metadata", {})}
+            for i, res in enumerate(results)
+        ]
+        
+        rerank_req = RerankRequest(query=query, passages=passages)
+        reranked_results = ranker.rerank(rerank_req)
+        
+        # 3. Truncate: Keep only the Top-4 absolute best chunks
+        top_chunks = reranked_results[:4]
+        
+        # 4. Format the results into a clean string for the LLM context window
+        formatted_context = "--- Vector Semantic Matches (Reranked) ---\n"
+        for chunk in top_chunks:
+            meta = chunk.get("meta", {})
+            source = meta.get("source", "Unknown Document")
+            page = meta.get("page", "N/A")
+            
+            # 🚀 Small-to-Big Retrieval: Extract the large parent text if it exists!
+            full_text = meta.get("parent_text", chunk['text'])
+            
+            formatted_context += f"[Source: {source} | Page: {page}]\n{full_text}\n\n"
             
         return formatted_context
     except Exception as e:
         logger.error(f"Vector search tool execution failed: {str(e)}")
         return "Error executing vector search."
 
+
 @tool
 def graph_search_tool(entities: List[str], chatbot_id: str) -> str:
     """
     Traverses the Neo4j Knowledge Graph. 
-    If Graph is offline OR returns no results, seamlessly falls back to Vector DB.
+    If Graph is offline OR returns no results, seamlessly falls back to Vector DB with Reranking.
     """
     logger.info(f"Agent invoked Graph Search for chatbot '{chatbot_id}' analyzing entities: {entities}")
     
@@ -80,25 +107,41 @@ def graph_search_tool(entities: List[str], chatbot_id: str) -> str:
         graph_failed_or_empty = True
 
     # ==========================================
-    # 🚀 THE GRACEFUL DEGRADATION FALLBACK
+    # 🚀 THE GRACEFUL DEGRADATION FALLBACK (WITH RERANKING)
     # ==========================================
     if graph_failed_or_empty:
         try:
             chroma_mgr = ChromaManager()
             fallback_query = " ".join(entities)
-            vector_results = chroma_mgr.similarity_search(chatbot_id, fallback_query, limit=4)
+            
+            # Fetch Top 12 for the fallback net
+            vector_results = chroma_mgr.similarity_search(chatbot_id, fallback_query, limit=12)
             
             if not vector_results:
                 return "Graph data missing, and Vector fallback found no matching documents either."
                 
-            formatted_fallback = "--- Vector Semantic Matches (Fallback) ---\n"
-            for res in vector_results:
-                source = res.get("metadata", {}).get("source", "Unknown Document")
-                formatted_fallback += f"[Source: {source}]\n{res['content']}\n\n"
+            # Apply Cross-Encoder Reranking to the fallback chunks
+            ranker = get_ranker()
+            passages = [
+                {"id": i, "text": res["content"], "meta": res.get("metadata", {})}
+                for i, res in enumerate(vector_results)
+            ]
             
-            logger.info("Vector fallback successfully retrieved data.")
+            rerank_req = RerankRequest(query=fallback_query, passages=passages)
+            reranked_results = ranker.rerank(rerank_req)[:3] # Keep top 3 for fallback
+                
+            formatted_fallback = "--- Vector Semantic Matches (Reranked Fallback) ---\n"
+            for chunk in reranked_results:
+                meta = chunk.get("meta", {})
+                source = meta.get("source", "Unknown Document")
+                
+                # 🚀 Small-to-Big Retrieval for the fallback!
+                full_text = meta.get("parent_text", chunk['text'])
+                
+                formatted_fallback += f"[Source: {source}]\n{full_text}\n\n"
             
-            # 🛡️ ANTI-HALLUCINATION GUARDRAIL: We inject this directly into the text the LLM reads.
+            logger.info("Vector fallback successfully retrieved and reranked data.")
+            
             guardrail = (
                 "[SYSTEM OVERRIDE - CRITICAL]: You are currently reading from flat vector fragments because the relational Graph is offline or empty. "
                 "Do NOT assume structural connections between entities. If the exact answer is not explicitly in the context below, state: "
@@ -115,15 +158,10 @@ def graph_search_tool(entities: List[str], chatbot_id: str) -> str:
 def web_search_tool(query: str) -> str:
     """
     Executes a live internet search using DuckDuckGo.
-    Use this tool ONLY as a fallback if the internal vector and graph databases lack the required information.
-    
-    Args:
-        query: The search engine query string.
     """
     logger.info(f"Agent invoked Web Search Fallback for query: '{query}'")
     try:
         ddgs = DDGS()
-        # Fetch top 3 web results
         results = list(ddgs.text(query, max_results=3))
         
         if not results:

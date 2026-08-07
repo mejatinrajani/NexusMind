@@ -6,7 +6,9 @@ import ChatInput from './components/ChatInput';
 import AuthScreen from './components/AuthScreen'; 
 import { account, databases, CONFIG } from './lib/appwrite';
 import { ID, Query } from 'appwrite';
-
+import GraphVisualizerModal from './components/GraphVisualizerModal';
+import LandingPage from './pages/LandingPage';
+import PublicBotView from './components/PublicBotView';
 export default function App() {
   // Authentication & Session States
   const [user, setUser] = useState(null);
@@ -26,12 +28,20 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
+  const [currentPath, setCurrentPath] = useState(window.location.pathname); 
+
   // Global Toast Notification State
   const [toast, setToast] = useState(null);
+
+  const [isGraphOpen, setIsGraphOpen] = useState(false);
+
+  const [engineStatus, setEngineStatus] = useState('checking');
+  const [vectorStatus, setVectorStatus] = useState('offline');
+  const [graphStatus, setGraphStatus] = useState('offline');
   
   const showToast = (message) => {
     setToast(message);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 3000000);
   };
 
   const previousSyncStatus = useRef(false);
@@ -45,6 +55,18 @@ export default function App() {
       .catch(() => setUser(null))
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    const handlePopState = () => setCurrentPath(window.location.pathname);
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Custom navigate function that updates the URL AND triggers a React re-render
+  const navigate = (path) => {
+    window.history.pushState({}, '', path);
+    setCurrentPath(path);
+  };
 
   // 2. DATA HOOK: Fetch User's Distributed Chatbots
   useEffect(() => {
@@ -123,6 +145,7 @@ export default function App() {
           role: m.role,
           content: m.content,
           reasoning: m.reasoning_path ? JSON.parse(m.reasoning_path) : null,
+          datasource: m.datasource || 'vector',
           feedback: m.feedback || null 
         }));
         setMessages(formatted);
@@ -133,21 +156,40 @@ export default function App() {
     fetchMessages();
   }, [activeThreadId]);
 
-  // 5. GLOBAL POLLING LOOP: Monitor Engine Synchronization Statuses
+// 5. GLOBAL POLLING LOOP: Monitor Engine Synchronization Statuses & True Health
   useEffect(() => {
     if (!activeBotId) return;
     let intervalId;
 
     const checkStatus = async () => {
       try {
-        const res = await fetch(`${BACKEND_URL}/bots/${activeBotId}/status`);
-        const data = await res.json();
+        // 🚀 Fetch BOTH the bot's ingestion status and the system's database health concurrently
+        const [botRes, healthRes] = await Promise.all([
+          fetch(`${BACKEND_URL}/bots/${activeBotId}/status`),
+          fetch(`${BACKEND_URL}/health`)
+        ]);
+
+        if (!botRes.ok) throw new Error("Backend returned error status");
         
-        const processing = data.status === 'processing' || data.status === 'ingesting';
+        const botData = await botRes.json();
+        
+        // --- 1. Update Database Health Badges ---
+        if (healthRes.ok) {
+          const healthData = await healthRes.json();
+          setEngineStatus(healthData.engine);
+          setVectorStatus(healthData.vector); 
+          setGraphStatus(healthData.graph);   // Will now turn 'offline' if local Neo4j is closed!
+        } else {
+          setEngineStatus('offline');
+          setVectorStatus('offline');
+          setGraphStatus('offline');
+        }
+
+        // --- 2. Update Syncing/Ingestion Status ---
+        const processing = botData.status === 'processing' || botData.status === 'ingesting';
         setIsSyncing(processing);
 
         if (previousSyncStatus.current === true && !processing) {
-          // Trigger hot reloading for document state changes
           const docRes = await databases.listDocuments(
             CONFIG.DATABASE_ID,
             CONFIG.COLLECTIONS.DOCUMENTS,
@@ -158,12 +200,16 @@ export default function App() {
         }
         previousSyncStatus.current = processing;
       } catch (err) {
-        console.error("Failed to poll background pipeline metrics:", err);
+        // Backend is completely unreachable (e.g., Python server crashed)
+        setEngineStatus('offline');
+        setVectorStatus('offline');
+        setGraphStatus('offline');
+        setIsSyncing(false);
       }
     };
 
     checkStatus();
-    intervalId = setInterval(checkStatus, 2000);
+    intervalId = setInterval(checkStatus, 3000000); // Re-checks every 3 seconds
     return () => clearInterval(intervalId);
   }, [activeBotId, BACKEND_URL]);
 
@@ -328,7 +374,7 @@ export default function App() {
     }
 
     const currentQuery = query;
-    const userMsgObj = { role: 'user', content: currentQuery, reasoning: null };
+    const userMsgObj = { $id: ID.unique(), role: 'user', content: currentQuery, reasoning: null };
     setMessages(prev => [...prev, userMsgObj]);
     setQuery('');
     setLoading(true);
@@ -346,38 +392,78 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatbot_id: activeBotId, thread_id: targetThreadId, question: currentQuery }),
       });
+      
       const data = await res.json();
 
-        if (res.ok) {
-          // 1. Save inference payload to historical database FIRST to get its real ID
-          const savedMsg = await databases.createDocument(CONFIG.DATABASE_ID, CONFIG.COLLECTIONS.MESSAGES, ID.unique(), {
-            thread_id: targetThreadId,
-            role: 'assistant',
-            content: data.answer,
-            reasoning_path: data.reasoning_path ? JSON.stringify(data.reasoning_path) : null
-          });
+      if (res.ok) {
+        // Update live statuses directly from the backend's diagnostics
+        setEngineStatus('online');
+        setVectorStatus(data.vector_active ? 'online' : 'offline');
+        setGraphStatus(data.graph_active ? 'online' : 'offline');
 
-          // 2. Add it to the UI with the real Appwrite $id attached!
-          const assistantMsgObj = { 
-            $id: savedMsg.$id, 
-            role: 'assistant', 
-            content: data.answer, 
-            reasoning: data.reasoning_path,
-            feedback: null
-          };
+        // 1. Save inference payload to historical database FIRST to get its real ID
+        const savedMsg = await databases.createDocument(CONFIG.DATABASE_ID, CONFIG.COLLECTIONS.MESSAGES, ID.unique(), {
+          thread_id: targetThreadId,
+          role: 'assistant',
+          content: data.answer,
+          reasoning_path: data.reasoning_path ? JSON.stringify(data.reasoning_path) : null,
+          datasource: data.datasource || 'vector'
+        });
 
-          setMessages(prev => [...prev, assistantMsgObj]);
-        } 
-        else {
-          throw new Error(data.detail || 'Execution failed');
+        // 2. Add it to the UI with the real Appwrite $id attached!
+        const assistantMsgObj = { 
+          $id: savedMsg.$id, 
+          role: 'assistant', 
+          content: data.answer, 
+          reasoning: data.reasoning_path,
+          datasource: data.datasource || 'vector',
+          is_verified: data.is_verified || false,
+          feedback: null
+        };
+
+        setMessages(prev => [...prev, assistantMsgObj]);
+      } else {
+        throw new Error(data.detail || 'Execution failed');
       }
     } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Connection timed out or network drop.', reasoning: [] }]);
+      console.error("Frontend Chat Error Caught:", err);
+      // Hard fail: kill the statuses so the UI updates
+      setEngineStatus('offline');
+      setVectorStatus('offline');
+      setGraphStatus('offline');
+      
+      // Notice the datasource is set to 'error' here so the UI doesn't attach a Vector badge
+      setMessages(prev => [...prev, { 
+        $id: ID.unique(), 
+        role: 'assistant', 
+        content: 'Connection timed out or network drop. Is the backend running?', 
+        reasoning: [], 
+        datasource: 'error' 
+      }]);
     } finally {
       setLoading(false);
     }
   };
+  // 🚀 NATIVE ROUTING: Intercept the /welcome route
+  if (window.location.pathname === '/welcome' || window.location.pathname === '/') {
+    return <LandingPage />;
+  }
 
+// 1. Check if the user is visiting a public bot link (e.g., localhost:5173/bot/6a762c94...)
+const path = window.location.pathname;
+const isPublicBotRoute = path.startsWith('/bot/');
+
+// 🚀 ROBUST FIX: Ensure we strictly grab the ID and ignore slashes or URL parameters
+const publicBotId = isPublicBotRoute 
+  ? path.split('/bot/')[1].split('/')[0].split('?')[0] 
+  : null;
+
+// 2. If it is a public route, render a completely new, stripped-down view
+if (isPublicBotRoute) {
+  return <PublicBotView chatbotId={publicBotId} BACKEND_URL={BACKEND_URL} />;
+}
+
+// 1. HOLD: Wait for Appwrite to confirm session status
   if (authLoading) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-white text-gray-500 text-sm font-medium">
@@ -386,8 +472,35 @@ export default function App() {
     );
   }
 
+  // 2. STRICT: /welcome is entirely reserved for the Landing Page
+  if (currentPath === '/welcome') {
+    return <LandingPage />;
+  }
+
+  // 3. UNAUTHENTICATED GATE: User has no active session
   if (!user) {
-    return <AuthScreen onAuthSuccess={(authenticatedUser) => setUser(authenticatedUser)} />;
+    // If they hit /login, serve the AuthScreen
+    if (currentPath === '/login') {
+      return (
+        <AuthScreen 
+          onAuthSuccess={(authenticatedUser) => {
+            setUser(authenticatedUser);
+            navigate('/'); // Use our new helper to route to dashboard
+          }} 
+        />
+      );
+    }
+    
+    // If they hit / (or anything else) without a session, serve the Landing Page
+    // (Alternatively, you could `navigate('/welcome')` here to force the URL change)
+    return <LandingPage />;
+  }
+
+  // 4. AUTHENTICATED GATE: User is logged in
+  // If they try to go back to login, silently correct their URL and render nothing while state updates
+  if (user && currentPath === '/login') {
+    navigate('/');
+    return null; 
   }
 
   return (
@@ -421,6 +534,17 @@ export default function App() {
                 Syncing Context
               </span>
             )}
+          </div>
+
+          <div className="flex items-center gap-3">
+            {/* The Graph Visualizer Button */}
+            <button 
+              onClick={() => setIsGraphOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition-colors shadow-sm"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+              View Knowledge Graph
+            </button>
           </div>
           
           {currentBot && (
@@ -465,7 +589,7 @@ export default function App() {
         ) : (
           <div className="relative flex-1 flex flex-col h-full overflow-hidden">
             <div className={`flex-1 flex flex-col h-full bg-[#FAFAFA] transition-all duration-500 ${isSyncing ? 'blur-md opacity-40 pointer-events-none select-none' : ''}`}>
-              <ChatWindow messages={messages} loading={loading} chatbotId={activeBotId} showToast={showToast} onFeedback={handleFeedback} />
+              <ChatWindow messages={messages} loading={loading} chatbotId={activeBotId} showToast={showToast} onFeedback={handleFeedback} engineStatus={engineStatus} vectorStatus={vectorStatus} graphStatus={graphStatus} />
               <ChatInput query={query} setQuery={setQuery} handleChat={handleChat} loading={loading} />
             </div>
 
@@ -496,6 +620,12 @@ export default function App() {
           {toast}
         </div>
       )}
+      {/* --- Exhibition Modals --- */}
+      <GraphVisualizerModal 
+        isOpen={isGraphOpen} 
+        onClose={() => setIsGraphOpen(false)} 
+        chatbotId={activeBotId} 
+      />
     </div>
   );
 }

@@ -50,11 +50,10 @@ export default function Sidebar({
 
   return (
     <div className="w-64 bg-[#F9FAFB] border-r border-gray-200/60 flex flex-col h-full flex-shrink-0 selection:bg-gray-200">
-      <div className="h-16 flex items-center px-5">
-        <div className="w-6 h-6 bg-gray-900 rounded-md flex items-center justify-center mr-3 shadow-sm">
-          <svg className="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+      <div className="h-20 flex items-center px-5">
+        <div className="w-96 h-40 mt-4 flex items-center justify-center mr-3">
+        <img src="/logo.png" alt="NexusMind Logo" className="w-96 h-32 object-contain" />
         </div>
-        <h1 className="text-[13px] font-bold tracking-tight text-gray-900">NexusMind</h1>
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4 flex flex-col gap-8">

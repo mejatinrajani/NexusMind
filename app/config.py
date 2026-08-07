@@ -1,7 +1,8 @@
 import os
 from pathlib import Path
+from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, model_validator
 
 class Settings(BaseSettings):
     """
@@ -21,8 +22,7 @@ class Settings(BaseSettings):
 
     # --- Security & Core API Keys ---
     GROQ_API_KEY: str = Field(..., description="Groq API key required for LLM inference workflows")
-    
-    # 🚀 THIS IS THE MISSING LINE:
+    GROQ_API_KEY_2: Optional[str] = Field(default=None, description="Secondary Groq API key to mitigate rate limits")
     HUGGINGFACEHUB_API_TOKEN: str = Field(..., description="Hugging Face API token for cloud embeddings")
 
     # --- Local Models Configuration ---
@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     NEO4J_URI: str = Field(default="bolt://localhost:7687")
     NEO4J_USER: str = Field(default="neo4j")
     NEO4J_PASSWORD: str = Field(default="password")
+
+    @model_validator(mode='after')
+    def fallback_secondary_groq_key(self) -> 'Settings':
+        """Fallback GROQ_API_KEY_2 to GROQ_API_KEY if not specified to prevent validation crashes."""
+        if not self.GROQ_API_KEY_2:
+            self.GROQ_API_KEY_2 = self.GROQ_API_KEY
+        return self
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
