@@ -1,29 +1,35 @@
-# Web Framework
+# Web Framework & Config
 fastapi
-uvicorn
+uvicorn[standard]
 python-multipart
+pydantic-settings
 
 # Databases & ORM
 sqlalchemy
 neo4j
 chromadb
 
-# Agentic Orchestration
+# Agentic Orchestration & LLMs
 langchain
 langchain-core
 langchain-groq
 langgraph
 langchain-text-splitters
-langchain-huggingface
-# Cloud Embeddings
+
+# Cloud Embeddings & Re-ranking
 langchain-community
+langchain-huggingface
+flashrank
 
 # Cloud OCR & Document Parsing
 boto3
-PyMuPDF
+pymupdf
 
 # Agent Tools
-duckduckgo_search
+duckduckgo-search
 
-# Utilities
+# Utilities & Networking
 python-dotenv
+httpx
+requests
+cachetools
