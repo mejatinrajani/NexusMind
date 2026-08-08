@@ -14,6 +14,7 @@ logger = setup_logger("core.graph")
 
 class GraphState(TypedDict):
     question: str
+    chat_history: List[Dict[str, str]]
     optimized_query: str  
     chatbot_id: str
     system_prompt: str
@@ -34,6 +35,20 @@ class GraphEngine:
         )
         self.workflow = self._compile_workflow()
 
+
+    def node_increment_retry(self, state: GraphState) -> Dict[str, Any]:
+        logger.info("=== LangGraph Execution Block: Incrementing Retry Counter ===")
+        current_retry = state.get("retry_count", 0)
+        current_steps = state.get("steps", [])
+        
+        current_steps.append("hallucination_detected_regenerating")
+        
+        return {
+            "retry_count": current_retry + 1,
+            "is_verified": False,
+            "steps": current_steps
+        }
+
     def _compile_workflow(self) -> StateGraph:
         builder = StateGraph(GraphState)
         
@@ -44,6 +59,7 @@ class GraphEngine:
         builder.add_node("web_retriever", self.node_retrieve_web)
         builder.add_node("compressor_node", self.node_compress_context)
         builder.add_node("generator_node", self.node_generate_answer)
+        builder.add_node("increment_retry_node", self.node_increment_retry)
         
         builder.set_entry_point("rewriter_node")
         
@@ -65,6 +81,7 @@ class GraphEngine:
         builder.add_edge("vector_retriever", "compressor_node")
         builder.add_edge("graph_retriever", "compressor_node")
         builder.add_edge("web_retriever", "compressor_node")
+        builder.add_edge("compressor_node", "generator_node")
         
         # Route the compressor to the final synthesis generator
         builder.add_edge("compressor_node", "generator_node")
@@ -75,9 +92,10 @@ class GraphEngine:
             self.check_hallucinations,
             {
                 "useful": END,
-                "hallucinated": "generator_node" # Loops back to regenerate
+                "hallucinated": "increment_retry_node" # Routes to the new state-mutating node
             }
         )
+        builder.add_edge("increment_retry_node", "generator_node")
         
         return builder.compile()
 
@@ -87,26 +105,21 @@ class GraphEngine:
         documents = state.get("documents", "")
         retry_count = state.get("retry_count", 0)
         
-        # 🚨 Safety Cap: If it fails twice, force an exit so it doesn't loop forever
+        # 🚨 Safety Cap
         if retry_count >= 2:
             logger.warning("Max hallucination retries reached (2/2). Forcing exit to prevent infinite loop.")
-            state["is_verified"] = False
+            # Note: We cannot set state["is_verified"] = False here. 
+            # If you need that tracked, it must be done in the final generator node based on retry_count.
             return "useful"
 
         score = self.agents.grade_hallucination(generation, documents)
         
         if score == "yes":
             logger.info("Answer passed hallucination checks. Returning to user.")
-            state["is_verified"] = True
             return "useful"
         else:
-            current_attempt = retry_count + 1
-            logger.warning(f"Hallucination detected! Attempt {current_attempt}/2 - Looping back for regeneration.")
-            
-            # 🔥 CRITICAL FIX: Mutate or return the state update so retry_count actually increases!
-            state["retry_count"] = current_attempt
-            state["is_verified"] = False
-            state["steps"].append("hallucination_detected_regenerating")
+            logger.warning(f"Hallucination detected! Attempt {retry_count + 1}/2 - Routing to retry node.")
+            # ONLY return the route. The state mutation happens in node_increment_retry.
             return "hallucinated"
 
 # --- Add this new node execution method to your GraphEngine class ---
@@ -123,12 +136,13 @@ class GraphEngine:
         
         return {"documents": compressed_docs, "steps": current_steps}
 
-    # --- NEW NODE ---
     def node_rewrite_query(self, state: GraphState) -> Dict[str, Any]:
         logger.info("=== LangGraph Execution Block: Query Optimization ===")
         question = state["question"]
+        chat_history = state.get("chat_history", []) 
         
-        optimized = self.agents.rewrite_query(question)
+        # <--- 2. Pass both question and history to the agent
+        optimized = self.agents.rewrite_query(question, chat_history) 
         
         current_steps = state.get("steps", [])
         current_steps.append("query_optimized")
@@ -229,6 +243,7 @@ class GraphEngine:
         else:
             prompt_text = (
                 f"{custom_instructions}{strict_guardrail}\n\n"
+                f"Chat History:\n{state.get('chat_history', [])}\n\n"
                 "Synthesize a structured, accurate response. Rely strictly on the provided Context Material. "
                 "If the answer cannot be found in the context, do not hallucinate.\n\n"
                 f"Context Material:\n{documents}\n\n"

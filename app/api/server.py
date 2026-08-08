@@ -1,6 +1,6 @@
 import os
 import shutil
-from typing import List
+from typing import List, Dict
 from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -63,6 +63,7 @@ def generate_cache_key(chatbot_id: str, question: str) -> str:
 class ChatRequest(BaseModel):
     chatbot_id: str
     question: str
+    chat_history: List[Dict[str, str]] = []
 
 class ChatResponse(BaseModel):
     answer: str

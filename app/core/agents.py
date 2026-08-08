@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
+from typing import List, Dict
 from app.config import settings
 from app.logger import setup_logger
 
@@ -68,15 +69,14 @@ class AgentManager:
         # --- System Prompts ---
         self.rewrite_prompt = ChatPromptTemplate.from_messages([
             ("system", (
-                "You are a Search Optimization Engine. Your goal is to rewrite conversational user queries "
-                "into highly effective keyword-rich search queries for Vector and Graph databases.\n"
-                "- Remove conversational filler (e.g., 'Can you tell me...', 'I want to know about...').\n"
-                "- Extract and emphasize core entities, names, and technical terms.\n"
-                "- If the query is already a perfect keyword search, just output it exactly as is."
+                "You are a Search Optimization Engine. Your goal is to rewrite the latest user query "
+                "into a standalone, keyword-rich search query.\n"
+                "- Read the chat history to resolve pronouns (e.g., replace 'he' or 'it' with the actual entity name).\n"
+                "- Remove conversational filler.\n"
+                "- If the query is already perfect, just output it."
             )),
-            ("human", "Original Query: {question}")
+            ("human", "Chat History:\n{chat_history}\n\nLatest Query: {question}")
         ])
-
         self.router_prompt = ChatPromptTemplate.from_messages([
             ("system", (
                 "You are the Supervisor Router for a hybrid Agentic GraphRAG system.\n"
@@ -122,12 +122,19 @@ class AgentManager:
             ("human", "Provided Documents:\n{documents}\n\nAssistant's Answer:\n{generation}")
         ])
 
-    def rewrite_query(self, question: str) -> str:
+    # 1. Add chat_history to the arguments
+    def rewrite_query(self, question: str, chat_history: List[Dict[str, str]] = None) -> str:
         """Strips conversational noise and optimizes the query for database retrieval."""
         logger.info(f"Optimizing raw user query: '{question}'")
         try:
             chain = self.rewrite_prompt | self.rewriter
-            result = chain.invoke({"question": question})
+            
+            # 2. Pass it into the chain invocation
+            result = chain.invoke({
+                "question": question, 
+                "chat_history": chat_history or []
+            })
+            
             logger.info(f"Query rewritten to: '{result.optimized_query}'")
             return result.optimized_query
         except Exception as e:
