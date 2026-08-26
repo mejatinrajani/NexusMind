@@ -1,200 +1,136 @@
 import React, { useRef, useEffect, useState } from 'react';
 
-export default function ChatWindow({ messages, loading, chatbotId, showToast, onFeedback, engineStatus = 'offline', graphStatus = 'offline', vectorStatus = 'offline' }) {
-  const bottomRef = useRef(null);
+// --- Custom Crisp SVGs ---
+const IconUser = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2m8-10a4 4 0 100-8 4 4 0 000 8z" /></svg>;
+const IconBot = ({ className }) => (<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><line x1="9" y1="13" x2="9" y2="13"/><line x1="15" y1="13" x2="15" y2="13"/><path d="M10 17h4"/></svg>);
+const IconDatabase = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.58 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.58 4 8 4s8-1.79 8-4M4 7c0-2.21 3.58-4 8-4s8 1.79 8 4" /></svg>;
+const IconNetwork = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M18 6a2 2 0 11-4 0 2 2 0 014 0zM8 18a2 2 0 11-4 0 2 2 0 014 0zM18 18a2 2 0 11-4 0 2 2 0 014 0zM8 6L14 6M6 8L6 16M16 8L16 16M10 18L14 18" /></svg>;
+const IconCopy = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>;
+const IconCheck = ({ className }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>;
+const IconThumbsUp = ({ className, filled }) => <svg viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3" /></svg>;
+const IconThumbsDown = ({ className, filled }) => <svg viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" className={className}><path strokeLinecap="round" strokeLinejoin="round" d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3zm7-13h3a2 2 0 012 2v7a2 2 0 01-2 2h-3" /></svg>;
 
+export default function ChatWindow({ messages, loading, chatbotId, onFeedback }) {
+  const bottomRef = useRef(null);
+  const [copiedId, setCopiedId] = useState(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  const handleCopy = (text) => {
+  const handleCopy = (id, text) => {
     navigator.clipboard.writeText(text);
-    if (showToast) showToast('Copied to clipboard');
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
-  // Helper component to render dynamic status badges for each message
-  const renderRagBadges = (msg) => {
-    if (msg.role !== 'assistant') return null;
+  if (!chatbotId) return null;
 
-    const datasource = msg.datasource || 'vector';
-    const reasoning = msg.reasoning || [];
-    const isCacheHit = reasoning.includes('semantic_cache_hit');
-
+  if (messages.length === 0) {
     return (
-      <div className="flex flex-wrap items-center gap-2 mt-1 mb-2">
-        {/* ⚡ Instant Cache Hit Badge */}
-        {isCacheHit ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 shadow-sm animate-pulse">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
-            <svg className="w-3 h-3 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-            ⚡ Instant Cache Hit
-          </span>
-        ) : (
-          <>
-            {/* 🌿 Graph RAG Badge */}
-            {datasource === 'graph' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                Graph RAG Active
-              </span>
-            )}
-
-            {/* 🔮 Vector RAG Badge */}
-            {datasource === 'vector' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping" />
-                <svg className="w-3 h-3 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
-                </svg>
-                Vector RAG Active
-              </span>
-            )}
-
-            {/* 🌐 Web Fallback Badge */}
-            {datasource === 'web' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                <svg className="w-3 h-3 text-sky-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
-                </svg>
-                Web Search Fallback
-              </span>
-            )}
-
-            {/* 🛡️ True Self-RAG Verified Badge */}
-            {msg.is_verified && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200/80 shadow-sm">
-                <svg className="w-3 h-3 text-teal-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-                Self-RAG Verified
-              </span>
-            )}
-          </>
-        )}
+      <div className="flex-1 flex flex-col items-center justify-center bg-white">
+        <div className="w-12 h-12 bg-gray-50 border border-gray-200 rounded-lg flex items-center justify-center mb-4 shadow-sm">
+          <IconBot className="w-6 h-6 text-gray-900" />
+        </div>
+        <h3 className="text-sm font-bold text-gray-900">Workspace Initialized</h3>
+        <p className="text-xs font-mono text-gray-500 mt-2">Send a message to begin the orchestration trace.</p>
       </div>
     );
-  };
+  }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6 flex flex-col scroll-smooth pb-40 bg-[#FAFAFA]">
-      
-      {/* Workspace Health Indicator Header */}
-      <div className="max-w-3xl mx-auto w-full mb-6 p-3 bg-white/80 backdrop-blur-md border border-gray-200/80 rounded-2xl shadow-sm flex items-center justify-between px-5">
-
-        {/* Engine Status */}
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${engineStatus === 'online' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-          <span className="text-[12px] font-bold text-gray-700 tracking-wider">
-            {engineStatus === 'online' ? 'Engine Operational' : 'Engine Offline'}
-          </span>
-        </div>
-
-        {/* Sub-system Statuses */}
-        <div className="flex items-center gap-3">
-
-          {/* Vector RAG Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${vectorStatus === 'online' ? 'bg-indigo-50/50 border-indigo-100' : 'bg-gray-50 border-gray-200'}`}>
-            <span className={`text-[11px] font-semibold ${vectorStatus === 'online' ? 'text-indigo-900' : 'text-gray-500'}`}>Vector RAG</span>
-            <span className={`text-[10px] px-1 rounded font-mono ${vectorStatus === 'online' ? 'bg-indigo-200/60 text-indigo-800' : 'bg-gray-200 text-gray-600'}`}>
-              {vectorStatus === 'online' ? 'ON' : 'OFF'}
-            </span>
-          </div>
-
-          {/* Graph RAG Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${graphStatus === 'online' ? 'bg-emerald-50/50 border-emerald-100' : 'bg-gray-50 border-gray-200'}`}>
-            <span className={`text-[11px] font-semibold ${graphStatus === 'online' ? 'text-emerald-900' : 'text-gray-500'}`}>Graph RAG</span>
-            <span className={`text-[10px] px-1 rounded font-mono ${graphStatus === 'online' ? 'bg-emerald-200/60 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}>
-              {graphStatus === 'online' ? 'ON' : 'OFF'}
-            </span>
-          </div>
-
-        </div>
-      </div>
-
-      {/* Empty State */}
-      {messages.length === 0 && (
-        <div className="flex flex-col items-center justify-center h-full text-center gap-5 mt-12">
-          <div className="w-16 h-16 bg-gradient-to-tr from-gray-900 to-gray-700 shadow-xl rounded-2xl flex items-center justify-center ring-4 ring-white">
-            <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-          </div>
-          <div>
-            <h3 className="text-lg font-bold text-gray-900">Agentic Engine Ready</h3>
-            <p className="text-[14px] text-gray-500 max-w-[320px] mt-1">
-              Active workspace: <code className="bg-gray-200/60 text-gray-800 px-1.5 py-0.5 rounded text-xs font-mono">{chatbotId}</code>
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* Messages Feed */}
-      <div className="flex flex-col gap-6 w-full max-w-3xl mx-auto">
-        {messages.map((msg, idx) => (
-          <div key={idx} className="flex gap-4 w-full text-[15px] leading-relaxed group">
-            <div className="flex-shrink-0 mt-0.5">
-              {msg.role === 'user' ? (
-                <div className="w-8 h-8 bg-gradient-to-tr from-gray-200 to-gray-100 border border-gray-300 rounded-full flex items-center justify-center text-gray-600 text-xs font-bold shadow-sm">
-                  U
-                </div>
-              ) : (
-                <div className="w-8 h-8 bg-gray-900 rounded-lg flex items-center justify-center shadow-md text-white">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
+    <div className="flex-1 overflow-y-auto bg-white px-8 pt-8 scroll-smooth relative">
+      <div className="max-w-4xl mx-auto space-y-8">
+        {messages.map((msg, index) => {
+          const isUser = msg.role === 'user';
+          
+          return (
+            <div key={msg.$id || index} className={`flex gap-4 ${isUser ? 'justify-end' : 'justify-start'}`}>
+              
+              {!isUser && (
+                <div className="w-8 h-8 rounded-md bg-gray-900 text-white flex items-center justify-center shrink-0 shadow-sm mt-1">
+                  <IconBot className="w-4 h-4" />
                 </div>
               )}
-            </div>
 
-            <div className="flex-1 min-w-0">
-              <div className="text-gray-900 font-semibold text-[13px] mb-0.5">
-                {msg.role === 'user' ? 'You' : 'Nexus Agent'}
+              <div className={`max-w-[85%] ${isUser ? 'order-1' : 'order-2'}`}>
+                {/* Reasoning Trace Block */}
+                {!isUser && msg.datasource && msg.datasource !== 'direct_answer' && msg.datasource !== 'error' && (
+                  <div className="mb-2 flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-50 border border-gray-200 text-[9px] font-black text-gray-600 uppercase tracking-widest">
+                      {msg.datasource === 'vector' ? <IconDatabase className="w-3 h-3" /> : <IconNetwork className="w-3 h-3" />}
+                      {msg.datasource} Match
+                    </span>
+                    {msg.is_verified && (
+                      <span className="text-[9px] font-black text-emerald-600 uppercase tracking-widest flex items-center gap-1">
+                        <IconCheck className="w-3 h-3" /> Verified
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Message Bubble */}
+                <div className={`px-5 py-3.5 text-sm leading-relaxed ${
+                  isUser 
+                    ? 'bg-gray-100 text-gray-900 rounded-2xl rounded-tr-sm border border-gray-200' 
+                    : 'bg-white text-gray-900 rounded-2xl rounded-tl-sm border border-gray-200 shadow-sm'
+                }`}>
+                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                </div>
+
+                {/* AI Footer Actions */}
+                {!isUser && msg.datasource !== 'error' && (
+                  <div className="mt-2 flex items-center gap-1 pl-1">
+                    <button 
+                      onClick={() => handleCopy(msg.$id, msg.content)}
+                      className="p-1.5 text-gray-400 hover:text-gray-900 hover:bg-gray-100 rounded-md transition-colors"
+                    >
+                      {copiedId === msg.$id ? <IconCheck className="w-3.5 h-3.5 text-emerald-600" /> : <IconCopy className="w-3.5 h-3.5" />}
+                    </button>
+                    <div className="w-px h-3 bg-gray-200 mx-1"></div>
+                    <button 
+                      onClick={() => onFeedback(msg.$id, 'like')}
+                      className={`p-1.5 rounded-md transition-colors ${msg.feedback === 'like' ? 'text-emerald-600 bg-emerald-50' : 'text-gray-400 hover:text-gray-900 hover:bg-gray-100'}`}
+                    >
+                      <IconThumbsUp className="w-3.5 h-3.5" filled={msg.feedback === 'like'} />
+                    </button>
+                    <button 
+                      onClick={() => onFeedback(msg.$id, 'dislike')}
+                      className={`p-1.5 rounded-md transition-colors ${msg.feedback === 'dislike' ? 'text-rose-600 bg-rose-50' : 'text-gray-400 hover:text-gray-900 hover:bg-gray-100'}`}
+                    >
+                      <IconThumbsDown className="w-3.5 h-3.5" filled={msg.feedback === 'dislike'} />
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Dynamic Badges */}
-              {renderRagBadges(msg)}
-
-              <div className="text-gray-700 whitespace-pre-wrap text-[15px] leading-7 mt-1">
-                {msg.content}
-              </div>
-
-              {/* Action Buttons */}
-              {msg.role === 'assistant' && (
-                <div className="mt-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => handleCopy(msg.content)} className="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Copy">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                    </svg>
-                  </button>
-                  <button onClick={() => onFeedback && onFeedback(msg.$id || msg.id, msg.feedback === 'like' ? null : 'like')} className={`p-1.5 rounded ${msg.feedback === 'like' ? 'text-emerald-600 bg-emerald-50' : 'text-gray-400 hover:text-emerald-600'}`}>
-                    <svg className="w-4 h-4" fill={msg.feedback === 'like' ? 'currentColor' : 'none'} stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.5" />
-                    </svg>
-                  </button>
+              {isUser && (
+                <div className="w-8 h-8 rounded-md bg-gray-50 border border-gray-200 text-gray-500 flex items-center justify-center shrink-0 order-2 mt-1">
+                  <IconUser className="w-4 h-4" />
                 </div>
               )}
+
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {loading && (
-          <div className="flex gap-4 w-full animate-pulse">
-            <div className="w-8 h-8 bg-gray-200 rounded-lg" />
-            <div className="flex-1 pt-2.5 flex items-center gap-1.5">
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+          <div className="flex gap-4 justify-start">
+            <div className="w-8 h-8 rounded-md bg-gray-900 text-white flex items-center justify-center shrink-0 shadow-sm mt-1">
+              <IconBot className="w-4 h-4" />
+            </div>
+            <div className="max-w-[80%]">
+              <div className="px-5 py-4 bg-white border border-gray-200 shadow-sm rounded-2xl rounded-tl-sm text-sm flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></span>
+                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce delay-100"></span>
+                <span className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce delay-200"></span>
+              </div>
             </div>
           </div>
         )}
-        <div ref={bottomRef} className="h-4" />
+        
+        {/* 🚀 CRITICAL FIX: Massive invisible bottom spacer prevents the input box from covering the last message */}
+        <div ref={bottomRef} className="h-40 shrink-0 w-full" />
       </div>
     </div>
   );

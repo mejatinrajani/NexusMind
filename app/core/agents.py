@@ -12,7 +12,7 @@ logger = setup_logger("core.agents")
 class RouteDecision(BaseModel):
     """Schema forcing the LLM to output a strict routing decision."""
     datasource: str = Field(
-        description="The chosen data source to answer the question. Must be one of: 'vector', 'graph', 'web', 'direct_answer'"
+        description="The chosen data source to answer the question. Must be one of: 'vector', 'graph', 'direct_answer'"
     )
     reasoning: str = Field(description="Brief explanation of why this source was chosen.")
 
@@ -81,10 +81,9 @@ class AgentManager:
             ("system", (
                 "You are the Supervisor Router for a hybrid Agentic GraphRAG system.\n"
                 "Your job is to route the user's query to the most appropriate tool.\n"
-                "CRITICAL RULE: Always assume questions about people, documents, policies, or specific facts relate to the uploaded internal context. Do NOT send them to the web initially.\n\n"
+                "CRITICAL RULE: Always assume questions about people, documents, policies, or specific facts relate to the uploaded internal context.\n\n"
                 "- Choose 'vector' for fact-finding, definitions, or asking 'Who is X?' or 'What is Y?'.\n"
                 "- Choose 'graph' for multi-hop questions, hierarchical structures, or relational inquiries (e.g., 'Who reports to X?', 'What depends on Y?').\n"
-                "- Choose 'web' ONLY for current events (e.g., news, weather) or if explicitly asked to search the internet.\n"
                 "- Choose 'direct_answer' ONLY for simple conversational greetings (e.g., 'Hello', 'How are you?')."
             )),
             ("human", "Question: {question}")

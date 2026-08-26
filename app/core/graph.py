@@ -8,7 +8,8 @@ from app.database.sql_client import get_bot
 from app.config import settings
 from app.logger import setup_logger
 from app.core.agents import AgentManager
-from app.core.tools import vector_search_tool, graph_search_tool, web_search_tool
+# 🚨 1. Removed web_search_tool import
+from app.core.tools import vector_search_tool, graph_search_tool
 
 logger = setup_logger("core.graph")
 
@@ -35,7 +36,6 @@ class GraphEngine:
         )
         self.workflow = self._compile_workflow()
 
-
     def node_increment_retry(self, state: GraphState) -> Dict[str, Any]:
         logger.info("=== LangGraph Execution Block: Incrementing Retry Counter ===")
         current_retry = state.get("retry_count", 0)
@@ -56,7 +56,6 @@ class GraphEngine:
         builder.add_node("router_node", self.node_route_query)
         builder.add_node("vector_retriever", self.node_retrieve_vector)
         builder.add_node("graph_retriever", self.node_retrieve_graph)
-        builder.add_node("web_retriever", self.node_retrieve_web)
         builder.add_node("compressor_node", self.node_compress_context)
         builder.add_node("generator_node", self.node_generate_answer)
         builder.add_node("increment_retry_node", self.node_increment_retry)
@@ -65,28 +64,24 @@ class GraphEngine:
         
         builder.add_edge("rewriter_node", "router_node")
         
-        # 🚨 1. NEW: Connect the router to the rest of the graph using your method
+        # 🚨 2. Removed the 'web' routing option completely
         builder.add_conditional_edges(
             "router_node",
             self.decide_next_hop,
             {
                 "vector": "vector_retriever",
                 "graph": "graph_retriever",
-                "web": "web_retriever",
                 "direct_answer": "generator_node" # Skip retrieval for conversational chat
             }
         )
         
-        # Route all retrievers into the compressor node instead of the generator
+        # Route retrievers into the compressor node instead of the generator
         builder.add_edge("vector_retriever", "compressor_node")
         builder.add_edge("graph_retriever", "compressor_node")
-        builder.add_edge("web_retriever", "compressor_node")
-        builder.add_edge("compressor_node", "generator_node")
         
         # Route the compressor to the final synthesis generator
         builder.add_edge("compressor_node", "generator_node")
         
-        # 🚨 2. FIX: The conditional edge must be the ONLY exit from generator_node
         builder.add_conditional_edges(
             "generator_node",
             self.check_hallucinations,
@@ -108,8 +103,6 @@ class GraphEngine:
         # 🚨 Safety Cap
         if retry_count >= 2:
             logger.warning("Max hallucination retries reached (2/2). Forcing exit to prevent infinite loop.")
-            # Note: We cannot set state["is_verified"] = False here. 
-            # If you need that tracked, it must be done in the final generator node based on retry_count.
             return "useful"
 
         score = self.agents.grade_hallucination(generation, documents)
@@ -119,10 +112,8 @@ class GraphEngine:
             return "useful"
         else:
             logger.warning(f"Hallucination detected! Attempt {retry_count + 1}/2 - Routing to retry node.")
-            # ONLY return the route. The state mutation happens in node_increment_retry.
             return "hallucinated"
 
-# --- Add this new node execution method to your GraphEngine class ---
     def node_compress_context(self, state: GraphState) -> Dict[str, Any]:
         logger.info("=== LangGraph Execution Block: Context Extractive Compression ===")
         # Use the optimized query to ensure the compressor knows exactly what to look for
@@ -141,7 +132,7 @@ class GraphEngine:
         question = state["question"]
         chat_history = state.get("chat_history", []) 
         
-        # <--- 2. Pass both question and history to the agent
+        # Passes both question and history to the agent to resolve pronouns
         optimized = self.agents.rewrite_query(question, chat_history) 
         
         current_steps = state.get("steps", [])
@@ -175,10 +166,11 @@ class GraphEngine:
         current_steps = state.get("steps", [])
         current_steps.append("vector_retrieval_executed")
         
+        # 🚨 3. FIX: No more web fallback. If irrelevant, send empty context.
         if grade.score == "no":
-            logger.warning("Retrieved vector context scored irrelevant. Diverting to web fallback channel.")
-            current_steps.append("graded_irrelevant_diverting_to_web")
-            return {"documents": "", "datasource": "web", "steps": current_steps}
+            logger.warning("Retrieved vector context scored irrelevant. Proceeding with empty context to trigger safe fallback.")
+            current_steps.append("graded_irrelevant_empty_context")
+            return {"documents": "", "steps": current_steps}
             
         return {"documents": context, "steps": current_steps}
 
@@ -197,19 +189,10 @@ class GraphEngine:
         current_steps.append("graph_retrieval_executed")
         return {"documents": context, "steps": current_steps}
 
-    def node_retrieve_web(self, state: GraphState) -> Dict[str, Any]:
-        logger.info("=== LangGraph Execution Block: External Web Fallback Invocations ===")
-        search_query = state.get("optimized_query", state["question"])
-        
-        context = web_search_tool.invoke({"query": search_query})
-        
-        current_steps = state.get("steps", [])
-        current_steps.append("web_fallback_executed")
-        return {"documents": context, "steps": current_steps}
+    # 🚨 4. Deleted node_retrieve_web function block completely
 
     def node_generate_answer(self, state: GraphState) -> Dict[str, Any]:
         logger.info("=== LangGraph Execution Block: Generative Synthesis Assembly ===")
-        # Notice we use the original conversational question here so the answer feels natural!
         question = state["question"]
         chatbot_id = state["chatbot_id"]
         documents = state.get("documents", "")
@@ -225,7 +208,7 @@ class GraphEngine:
         else:
             custom_instructions = "You are a helpful, intelligent organizational knowledge assistant."
             
-        # 🚨 Dynamic Guardrail: Enforce strict constraints if looping back from a failed hallucination check
+        # Dynamic Guardrail: Enforce strict constraints if looping back from a failed hallucination check
         strict_guardrail = ""
         if retry_count > 0:
             strict_guardrail = (
@@ -256,7 +239,6 @@ class GraphEngine:
         except Exception as e:
             logger.error(f"Generation synthesis block failed: {str(e)}")
             return {"generation": "I encountered an issue processing that answer. Please try again.", "steps": current_steps}
-
 
     @staticmethod
     def decide_next_hop(state: GraphState) -> str:

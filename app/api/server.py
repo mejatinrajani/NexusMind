@@ -346,7 +346,7 @@ async def get_bot_graph(chatbot_id: str):
                         "group": src_group
                     }
 
-                # Resolve standard ID for target node
+                # Resolve standard ID for target node   
                 tgt_id = tgt_node.get("id") or tgt_node.get("name") or str(tgt_node.element_id)
                 tgt_group = list(tgt_node.labels)[0] if tgt_node.labels else "Entity"
 

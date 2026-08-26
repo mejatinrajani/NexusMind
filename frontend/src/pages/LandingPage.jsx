@@ -271,9 +271,11 @@ const FeatureGrid = () => (
 );
 
 const ArchitectureOverview = () => (
-  <section id="architecture" className="py-24 bg-white">
-    <div className="max-w-7xl mx-auto px-6 md:px-12 flex flex-col lg:flex-row items-center gap-16">
-      <div className="flex-1">
+  <section id="architecture" className="py-24 bg-white overflow-hidden">
+    <div className="max-w-7xl mx-auto px-6 md:px-12 flex flex-col lg:flex-row items-center gap-12 lg:gap-20">
+      
+      {/* Left Column: Steps */}
+      <div className="flex-1 w-full">
         <h2 className="text-3xl md:text-4xl font-black text-black mb-6">How the Agentic Engine Operates.</h2>
         <p className="text-gray-600 font-medium text-lg mb-12">
           From unstructured PDF ingestion via AWS Textract to final hallucination grading, our multi-agent workflow operates entirely autonomously.
@@ -283,7 +285,7 @@ const ArchitectureOverview = () => (
           {ARCHITECTURE_STEPS.map((step, idx) => (
             <div key={idx} className="flex gap-6">
               <div className="flex flex-col items-center">
-                <div className="w-10 h-10 rounded-full bg-black border border-black flex items-center justify-center text-xs font-mono font-bold text-white shadow-md">
+                <div className="w-10 h-10 rounded-full bg-black border border-black flex items-center justify-center text-xs font-mono font-bold text-white shadow-md shrink-0">
                   {step.step}
                 </div>
                 {idx !== ARCHITECTURE_STEPS.length - 1 && <div className="w-px h-full bg-gray-200 mt-4" />}
@@ -297,28 +299,25 @@ const ArchitectureOverview = () => (
         </div>
       </div>
 
-      <div className="flex-1 w-full">
-        {/* Terminal Visual - Kept dark for contrast against the white page */}
-        <div className="rounded-2xl border border-gray-800 bg-[#0B0F19] overflow-hidden shadow-2xl shadow-black/20">
-          <div className="h-10 border-b border-white/10 flex items-center px-4 gap-2 bg-white/5">
-            <div className="w-3 h-3 rounded-full bg-rose-500/80" />
-            <div className="w-3 h-3 rounded-full bg-amber-500/80" />
-            <div className="w-3 h-3 rounded-full bg-emerald-500/80" />
-            <span className="ml-4 text-xs font-mono text-gray-400">nexus_pipeline.log</span>
+      {/* Right Column: Flow Image framed beautifully */}
+      <div className="flex-1 w-full flex justify-center lg:justify-end mt-8 lg:mt-0">
+        <div className="relative w-full max-w-lg lg:max-w-2xl">
+          
+          {/* Subtle background glow/blur for depth */}
+          <div className="absolute -inset-2 bg-gradient-to-tr from-gray-200 to-gray-50 rounded-[2rem] blur-xl opacity-60"></div>
+          
+          {/* Presentation Card Container */}
+          <div className="relative bg-white p-4 md:p-8 rounded-[2rem] border border-gray-100 shadow-2xl shadow-black/5 flex items-center justify-center transition-transform hover:-translate-y-1 duration-500">
+            <img 
+              src="/flow.png" 
+              alt="Agentic Engine Architecture Flow" 
+              className="w-full h-auto max-h-[750px] object-contain mix-blend-multiply"
+            />
           </div>
-          <div className="p-6 font-mono text-xs md:text-sm text-gray-300 space-y-3">
-            <div className="text-white font-bold">{">"} Executing LangGraph Workflow...</div>
-            <div className="text-gray-500">[INFO] Optimizing raw user query...</div>
-            <div className="text-gray-400">[INFO] Supervisor routed to: <span className="text-white font-bold">graph</span> | Reason: Relational inquiry detected</div>
-            <div className="text-gray-500">[INFO] Neo4j traversal complete. Found 4 nodes.</div>
-            <div className="text-gray-400">[INFO] Cross-Encoder Reranking... <span className="text-white">Done</span></div>
-            <div className="text-gray-500">[INFO] Extractive Context Compressor executed.</div>
-            <div className="text-gray-400">[WARN] Hallucination Check Triggered.</div>
-            <div className="text-gray-400">[INFO] Grade: <span className="text-white font-bold">yes</span> | Reason: Completely supported by documents.</div>
-            <div className="text-white font-bold">{">"} Payload streamed to UI. (Latency: 0.82s)</div>
-          </div>
+          
         </div>
       </div>
+      
     </div>
   </section>
 );
