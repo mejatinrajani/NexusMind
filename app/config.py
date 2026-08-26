@@ -29,8 +29,8 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_NAME: str = Field(default="sentence-transformers/all-MiniLM-L6-v2")
     
     # --- Groq LLM Inference Models ---
-    REASONING_LLM: str = Field(default="llama-3.3-70b-versatile")
-    ROUTING_LLM: str = Field(default="llama-3.1-8b-instant")
+    REASONING_LLM: str = Field(default="openai/gpt-oss-120b")
+    ROUTING_LLM: str = Field(default="openai/gpt-oss-20b")
 
     # --- Local Database Endpoints ---
     NEO4J_URI: str = Field(default="bolt://localhost:7687")
