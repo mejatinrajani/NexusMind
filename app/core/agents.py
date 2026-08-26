@@ -79,17 +79,15 @@ class AgentManager:
         ])
         self.router_prompt = ChatPromptTemplate.from_messages([
             ("system", (
-                "You are the Supervisor Router for a hybrid Agentic GraphRAG system.\n"
-                "Your job is to route the user's query to the most appropriate tool.\n"
-                "CRITICAL RULE: Always assume questions about people, documents, policies, or specific facts relate to the uploaded internal context. Do NOT send them to the web initially.\n\n"
-                "- Choose 'vector' for fact-finding, definitions, or asking 'Who is X?' or 'What is Y?'.\n"
-                "- Choose 'graph' for multi-hop questions, hierarchical structures, or relational inquiries (e.g., 'Who reports to X?', 'What depends on Y?').\n"
-                "- Choose 'web' ONLY for current events (e.g., news, weather) or if explicitly asked to search the internet.\n"
-                "- Choose 'direct_answer' ONLY for simple conversational greetings (e.g., 'Hello', 'How are you?')."
+                "You are the Supervisor Router for a domain-specific knowledge assistant.\n"
+                "Your job is to route the user's query to the most appropriate handler:\n\n"
+                "- Choose 'vector': Specific questions, facts, policies, amenities, or information relating to the organization/knowledge base.\n"
+                "- Choose 'graph': Multi-hop questions, hierarchies, or relational queries.\n"
+                "- Choose 'web': ONLY if explicitly instructed by the user to search the live web.\n"
+                "- Choose 'direct_answer': Conversational greetings, general coding/programming, math, general trivia, or any request unrelated to the organization's domain."
             )),
             ("human", "Question: {question}")
         ])
-
         self.relevance_prompt = ChatPromptTemplate.from_messages([
             ("system", (
                 "You are a Relevance Grader. Your ONLY job is to determine if the retrieved document has ANY connection to the user's question.\n"
@@ -106,7 +104,11 @@ class AgentManager:
                 "the exact sentences, facts, or data points that help answer the user's query.\n"
                 "- Remove all redundant information, conversational filler, and irrelevant paragraphs.\n"
                 "- Output a dense, bulleted summary of the facts.\n"
-                "- Do NOT hallucinate. If a fact isn't in the text, do not extract it."
+                "- Do NOT hallucinate. If a fact isn't in the text, do not extract it.\n\n"
+                "CRITICAL FORMATTING RULES:\n"
+                "* NEVER use markdown tables.\n"
+                "* Present all features, relationships, and comparisons as a clean, bulleted list.\n"
+                "* Format each point by bolding the key concept, followed by a colon and the explanation. (e.g., '* **Concept Name:** Explanation text.')"
             )),
             ("human", "User Query: {question}\n\nRetrieved Documents:\n{documents}")
         ])

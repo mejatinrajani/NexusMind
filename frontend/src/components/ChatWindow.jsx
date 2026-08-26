@@ -1,8 +1,9 @@
 import React, { useRef, useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 export default function ChatWindow({ messages, loading, chatbotId, showToast, onFeedback, engineStatus = 'offline', graphStatus = 'offline', vectorStatus = 'offline' }) {
   const bottomRef = useRef(null);
-
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -58,12 +59,12 @@ export default function ChatWindow({ messages, loading, chatbotId, showToast, on
 
             {/* 🌐 Web Fallback Badge */}
             {datasource === 'web' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                <svg className="w-3 h-3 text-sky-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-sm">
+                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping" />
+                <svg className="w-3 h-3 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
                 </svg>
-                Web Search Fallback
+                Vector RAG Active
               </span>
             )}
 
@@ -161,9 +162,44 @@ export default function ChatWindow({ messages, loading, chatbotId, showToast, on
               {/* Dynamic Badges */}
               {renderRagBadges(msg)}
 
-              <div className="text-gray-700 whitespace-pre-wrap text-[15px] leading-7 mt-1">
-                {msg.content}
+              {/* ===== UPDATED MARKDOWN RENDERING SECTION ===== */}
+              <div className="text-gray-800 text-[15px] leading-7 mt-1 w-full overflow-hidden">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    // Style Tables beautifully
+                    table: ({ node, ...props }) => (
+                      <div className="my-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                        <table className="min-w-full divide-y divide-gray-200 text-sm text-left" {...props} />
+                      </div>
+                    ),
+                    th: ({ node, ...props }) => (
+                      <th className="bg-gray-50 px-4 py-3 font-semibold text-gray-700" {...props} />
+                    ),
+                    td: ({ node, ...props }) => (
+                      <td className="px-4 py-3 border-t border-gray-100 text-gray-600" {...props} />
+                    ),
+                    // Style basic text elements
+                    p: ({ node, ...props }) => <p className="mb-4 last:mb-0" {...props} />,
+                    ul: ({ node, ...props }) => <ul className="list-disc pl-5 mb-4 space-y-1" {...props} />,
+                    ol: ({ node, ...props }) => <ol className="list-decimal pl-5 mb-4 space-y-1" {...props} />,
+                    strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                    a: ({ node, ...props }) => <a className="text-blue-600 hover:underline" {...props} />,
+                    // Style inline code and blocks
+                    code: ({ node, inline, ...props }) => 
+                      inline ? (
+                        <code className="bg-gray-100 text-gray-800 px-1.5 py-0.5 rounded text-[13px] font-mono" {...props} />
+                      ) : (
+                        <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto my-4 text-[13px] font-mono">
+                          <code {...props} />
+                        </pre>
+                      )
+                  }}
+                >
+                  {msg.content}
+                </ReactMarkdown>
               </div>
+              {/* ============================================== */}
 
               {/* Action Buttons */}
               {msg.role === 'assistant' && (

@@ -83,9 +83,6 @@ class GraphEngine:
         builder.add_edge("web_retriever", "compressor_node")
         builder.add_edge("compressor_node", "generator_node")
         
-        # Route the compressor to the final synthesis generator
-        builder.add_edge("compressor_node", "generator_node")
-        
         # 🚨 2. FIX: The conditional edge must be the ONLY exit from generator_node
         builder.add_conditional_edges(
             "generator_node",
@@ -209,7 +206,6 @@ class GraphEngine:
 
     def node_generate_answer(self, state: GraphState) -> Dict[str, Any]:
         logger.info("=== LangGraph Execution Block: Generative Synthesis Assembly ===")
-        # Notice we use the original conversational question here so the answer feels natural!
         question = state["question"]
         chatbot_id = state["chatbot_id"]
         documents = state.get("documents", "")
@@ -223,29 +219,41 @@ class GraphEngine:
         if bot_config and bot_config.system_prompt:
             custom_instructions = bot_config.system_prompt
         else:
-            custom_instructions = "You are a helpful, intelligent organizational knowledge assistant."
+            custom_instructions = "You are a dedicated AI Concierge for this organization."
             
-        # 🚨 Dynamic Guardrail: Enforce strict constraints if looping back from a failed hallucination check
         strict_guardrail = ""
         if retry_count > 0:
             strict_guardrail = (
                 "\n\n[STRICT WARNING]: Previous attempt failed verification. "
-                "Do NOT include any outside facts, birthdates, personal details, or assumptions. "
+                "Do NOT include any outside facts, personal details, or assumptions. "
                 "Rely ONLY on the context below."
             )
+
+        formatting_rules = (
+            "\n\nFORMATTING GUIDELINES:\n"
+            "- Start with a direct 1-2 sentence overview/summary.\n"
+            "- Present details and key points using clean bullet points.\n"
+            "- Format points with a bold title followed by a colon (e.g., '* **Aspect Name:** Description.').\n"
+            "- DO NOT use markdown tables."
+        )
             
+        # Out-of-scope or conversational path
         if datasource == "direct_answer" or not documents:
             prompt_text = (
-                f"{custom_instructions}\n"
-                "Respond conversationally, cleanly, and briefly to the user's greeting or baseline question.\n\n"
-                f"Question: {question}"
+                f"{custom_instructions}\n\n"
+                "STRICT DOMAIN POLICY:\n"
+                "- For standard greetings (e.g., 'hi', 'hello'), respond warmly and state how you can help with the concierge services.\n"
+                "- For any out-of-scope requests (e.g., coding, writing code, solving math problems, general trivia, or outside topics), "
+                "strictly refuse by stating: 'I am the AI Concierge for this service, and I can only assist with inquiries related to our knowledge base and services. I cannot answer this request.'\n"
+                "- Do NOT write code, solve general puzzles, or answer unrelated questions.\n\n"
+                f"User Question: {question}"
             )
         else:
             prompt_text = (
-                f"{custom_instructions}{strict_guardrail}\n\n"
+                f"{custom_instructions}{strict_guardrail}{formatting_rules}\n\n"
                 f"Chat History:\n{state.get('chat_history', [])}\n\n"
-                "Synthesize a structured, accurate response. Rely strictly on the provided Context Material. "
-                "If the answer cannot be found in the context, do not hallucinate.\n\n"
+                "Synthesize a structured, accurate response relying strictly on the provided Context Material. "
+                "If the context does not contain the answer, politely state that you do not have that information.\n\n"
                 f"Context Material:\n{documents}\n\n"
                 f"User Question: {question}"
             )
@@ -256,7 +264,6 @@ class GraphEngine:
         except Exception as e:
             logger.error(f"Generation synthesis block failed: {str(e)}")
             return {"generation": "I encountered an issue processing that answer. Please try again.", "steps": current_steps}
-
 
     @staticmethod
     def decide_next_hop(state: GraphState) -> str:
