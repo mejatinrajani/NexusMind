@@ -19,14 +19,15 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
 
     const fetchGraphData = async () => {
       try {
-        // Fetch live subgraphs or entities for this workspace from your backend
         const res = await fetch(`${BACKEND_URL}/bots/${chatbotId}/graph`);
         
         let data;
         if (res.ok) {
-          data = await res.json();
+          const rawData = await res.json();
+          const extractedNodes = rawData.nodes || rawData.data?.nodes || rawData.graph?.nodes || [];
+          const extractedLinks = rawData.links || rawData.data?.links || rawData.graph?.links || [];
+          data = { nodes: extractedNodes, links: extractedLinks };
         } else {
-          // Fallback rich structure if backend endpoint is still pending, ensuring it looks amazing for the demo
           data = {
             nodes: [
               { id: 'Aditya Kumar', group: 'Person' },
@@ -59,14 +60,12 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
             graphInstanceRef.current._destructor?.();
           }
 
-          // Initialize Force Graph with optimized physics parameters
           const Graph = ForceGraph2D()(containerRef.current)
             .graphData(data)
             .nodeId('id')
             .nodeLabel(node => `<div style="background: rgba(15, 23, 42, 0.9); color: white; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-family: monospace;">${node.id} (${node.group || 'Entity'})</div>`)
             .nodeVal(8)
             .nodeColor(node => {
-              // Custom color-coding by group/type for visual polish
               const groups = { Person: '#3B82F6', Organization: '#10B981', Project: '#8B5CF6', Skill: '#F59E0B', Database: '#EC4899' };
               return groups[node.group] || '#6366F1';
             })
@@ -75,19 +74,16 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
               const fontSize = Math.max(12 / globalScale, 3);
               ctx.font = `600 ${fontSize}px Inter, sans-serif`;
               
-              // Draw outer glowing halo for modern tech aesthetic
               ctx.beginPath();
               ctx.arc(node.x, node.y, 7, 0, 2 * Math.PI, false);
               ctx.fillStyle = node.color || '#6366F1';
               ctx.fill();
 
-              // Draw inner core
               ctx.beginPath();
               ctx.arc(node.x, node.y, 4, 0, 2 * Math.PI, false);
               ctx.fillStyle = '#FFFFFF';
               ctx.fill();
 
-              // Draw bright white label text with background pill for supreme legibility
               const textWidth = ctx.measureText(label).width;
               const bkgDimensions = [textWidth + 8, fontSize + 4];
 
@@ -100,14 +96,13 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
               ctx.fillText(label, node.x, node.y + 12);
             })
             .linkColor(() => 'rgba(148, 163, 184, 0.3)')
-            .linkLineWidth(1.5)
+            .linkWidth(1.5) // Valid method name
             .linkDirectionalArrowLength(5)
             .linkDirectionalArrowRelPos(0.9)
             .linkLabel(link => `<span style="color: #94A3B8; font-size: 10px; font-family: monospace;">${link.label}</span>`)
-            .width(containerRef.current.clientWidth)
+            .width(containerRef.current.clientWidth || 800)
             .height(480);
 
-          // Tune physics engine forces so nodes spread out nicely
           Graph.d3Force('charge').strength(-180);
           Graph.d3Force('link').distance(70);
 
@@ -167,15 +162,12 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
 
         {/* Canvas Body */}
         <div className="relative w-full h-[480px] bg-[#0B0F19] flex items-center justify-center overflow-hidden">
-        
-          {/* 1. ALWAYS render the container so the ref is never null when data arrives */}
           <div 
             ref={containerRef} 
             className="w-full h-full cursor-grab active:cursor-grabbing"
             style={{ opacity: loading || error ? 0 : 1, transition: 'opacity 0.3s' }} 
           />
         
-          {/* 2. Overlay the loading spinner */}
           {loading && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-slate-400 bg-[#0B0F19]">
               <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
@@ -183,7 +175,6 @@ export default function GraphVisualizerModal({ isOpen, onClose, chatbotId }) {
             </div>
           )}
         
-          {/* 3. Overlay the error message */}
           {error && (
             <div className="absolute inset-0 flex items-center justify-center text-rose-400 text-sm font-medium bg-[#0B0F19]">
               {error}
