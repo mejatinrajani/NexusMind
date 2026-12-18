@@ -2,231 +2,201 @@ import React, { useRef, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-export default function ChatWindow({ messages, loading, chatbotId, showToast, onFeedback, engineStatus = 'offline', graphStatus = 'offline', vectorStatus = 'offline' }) {
+const BR_TOKEN = '§§BR§§';
+
+function sanitizeMarkdown(text = '') {
+  return String(text).replace(/<br\s*\/?>/gi, BR_TOKEN);
+}
+
+function renderWithLineBreaks(children) {
+  return React.Children.map(children, (child) => {
+    if (typeof child === 'string' && child.includes(BR_TOKEN)) {
+      const parts = child.split(BR_TOKEN);
+      return parts.map((part, idx) => (
+        <React.Fragment key={idx}>
+          {part}
+          {idx < parts.length - 1 && <br />}
+        </React.Fragment>
+      ));
+    }
+    if (React.isValidElement(child) && child.props?.children) {
+      return React.cloneElement(child, {
+        ...child.props,
+        children: renderWithLineBreaks(child.props.children),
+      });
+    }
+    return child;
+  });
+}
+
+export default function ChatWindow({
+  messages,
+  loading,
+  chatbotId,
+  showToast,
+  onFeedback,
+}) {
   const bottomRef = useRef(null);
+  const [copiedIdx, setCopiedIdx] = useState(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
-  const handleCopy = (text) => {
+  const handleCopy = (text, idx) => {
     navigator.clipboard.writeText(text);
+    setCopiedIdx(idx);
+    setTimeout(() => setCopiedIdx(null), 1500);
     if (showToast) showToast('Copied to clipboard');
   };
 
-  // Helper component to render dynamic status badges for each message
-  const renderRagBadges = (msg) => {
-    if (msg.role !== 'assistant') return null;
-
-    const datasource = msg.datasource || 'vector';
-    const reasoning = msg.reasoning || [];
-    const isCacheHit = reasoning.includes('semantic_cache_hit');
-
-    return (
-      <div className="flex flex-wrap items-center gap-2 mt-1 mb-2">
-        {/* ⚡ Instant Cache Hit Badge */}
-        {isCacheHit ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80 shadow-sm animate-pulse">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
-            <svg className="w-3 h-3 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-            ⚡ Instant Cache Hit
-          </span>
-        ) : (
-          <>
-            {/* 🌿 Graph RAG Badge */}
-            {datasource === 'graph' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                <svg className="w-3 h-3 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-                Graph RAG Active
-              </span>
-            )}
-
-            {/* 🔮 Vector RAG Badge */}
-            {datasource === 'vector' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping" />
-                <svg className="w-3 h-3 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
-                </svg>
-                Vector RAG Active
-              </span>
-            )}
-
-            {/* 🌐 Web Fallback Badge */}
-            {datasource === 'web' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-sm">
-                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping" />
-                <svg className="w-3 h-3 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
-                </svg>
-                Vector RAG Active
-              </span>
-            )}
-
-            {/* 🛡️ True Self-RAG Verified Badge */}
-            {msg.is_verified && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200/80 shadow-sm">
-                <svg className="w-3 h-3 text-teal-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                </svg>
-                Self-RAG Verified
-              </span>
-            )}
-          </>
-        )}
-      </div>
-    );
-  };
-
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-6 flex flex-col scroll-smooth pb-40 bg-[#FAFAFA]">
-      
-      {/* Workspace Health Indicator Header */}
-      <div className="max-w-3xl mx-auto w-full mb-6 p-3 bg-white/80 backdrop-blur-md border border-gray-200/80 rounded-2xl shadow-sm flex items-center justify-between px-5">
-
-        {/* Engine Status */}
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${engineStatus === 'online' ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
-          <span className="text-[12px] font-bold text-gray-700 tracking-wider">
-            {engineStatus === 'online' ? 'Engine Operational' : 'Engine Offline'}
-          </span>
-        </div>
-
-        {/* Sub-system Statuses */}
-        <div className="flex items-center gap-3">
-
-          {/* Vector RAG Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${vectorStatus === 'online' ? 'bg-indigo-50/50 border-indigo-100' : 'bg-gray-50 border-gray-200'}`}>
-            <span className={`text-[11px] font-semibold ${vectorStatus === 'online' ? 'text-indigo-900' : 'text-gray-500'}`}>Vector RAG</span>
-            <span className={`text-[10px] px-1 rounded font-mono ${vectorStatus === 'online' ? 'bg-indigo-200/60 text-indigo-800' : 'bg-gray-200 text-gray-600'}`}>
-              {vectorStatus === 'online' ? 'ON' : 'OFF'}
-            </span>
-          </div>
-
-          {/* Graph RAG Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${graphStatus === 'online' ? 'bg-emerald-50/50 border-emerald-100' : 'bg-gray-50 border-gray-200'}`}>
-            <span className={`text-[11px] font-semibold ${graphStatus === 'online' ? 'text-emerald-900' : 'text-gray-500'}`}>Graph RAG</span>
-            <span className={`text-[10px] px-1 rounded font-mono ${graphStatus === 'online' ? 'bg-emerald-200/60 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}>
-              {graphStatus === 'online' ? 'ON' : 'OFF'}
-            </span>
-          </div>
-
-        </div>
-      </div>
-
+    <div className="flex-1 overflow-y-auto px-6 pt-8 pb-40 flex flex-col scroll-smooth bg-[#FAFAFA]">
       {/* Empty State */}
-      {messages.length === 0 && (
-        <div className="flex flex-col items-center justify-center h-full text-center gap-5 mt-12">
-          <div className="w-16 h-16 bg-gradient-to-tr from-gray-900 to-gray-700 shadow-xl rounded-2xl flex items-center justify-center ring-4 ring-white">
-            <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      {messages.length === 0 && !loading && (
+        <div className="flex flex-col items-center justify-center h-full text-center gap-4 mt-10 animate-handoff">
+          <div className="w-11 h-11 bg-gray-900 rounded-lg flex items-center justify-center border border-gray-800">
+            <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
           <div>
-            <h3 className="text-lg font-bold text-gray-900">Agentic Engine Ready</h3>
-            <p className="text-[14px] text-gray-500 max-w-[320px] mt-1">
-              Active workspace: <code className="bg-gray-200/60 text-gray-800 px-1.5 py-0.5 rounded text-xs font-mono">{chatbotId}</code>
+            <h3 className="text-[15px] font-semibold text-gray-900">Agentic Engine Ready</h3>
+            <p className="text-[12px] text-gray-500 max-w-[320px] mt-1">
+              Workspace{' '}
+              <code className="bg-gray-200/70 text-gray-700 px-1.5 py-0.5 rounded text-[11px] font-mono">
+                {chatbotId}
+              </code>
             </p>
           </div>
         </div>
       )}
 
       {/* Messages Feed */}
-      <div className="flex flex-col gap-6 w-full max-w-3xl mx-auto">
-        {messages.map((msg, idx) => (
-          <div key={idx} className="flex gap-4 w-full text-[15px] leading-relaxed group">
-            <div className="flex-shrink-0 mt-0.5">
-              {msg.role === 'user' ? (
-                <div className="w-8 h-8 bg-gradient-to-tr from-gray-200 to-gray-100 border border-gray-300 rounded-full flex items-center justify-center text-gray-600 text-xs font-bold shadow-sm">
-                  U
-                </div>
-              ) : (
-                <div className="w-8 h-8 bg-gray-900 rounded-lg flex items-center justify-center shadow-md text-white">
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                  </svg>
-                </div>
-              )}
+      <div className="flex flex-col gap-7 w-full max-w-3xl mx-auto">
+        {messages.map((msg, idx) =>
+          msg.role === 'user' ? (
+            /* User Message: Right-aligned, no "U" box */
+            <div key={msg.$id || idx} className="flex justify-end w-full animate-handoff">
+              <div className="max-w-[75%] bg-[#EFEFF2] text-gray-900 border border-gray-200/70 rounded-xl rounded-br-sm px-4 py-2.5 text-[14.5px] leading-relaxed whitespace-pre-wrap break-words">
+                {msg.content}
+              </div>
             </div>
-
-            <div className="flex-1 min-w-0">
-              <div className="text-gray-900 font-semibold text-[13px] mb-0.5">
-                {msg.role === 'user' ? 'You' : 'Nexus Agent'}
+          ) : (
+            /* Nexus Agent Reply: Left-aligned */
+            <div key={msg.$id || idx} className="flex items-start gap-3.5 w-full text-[14.5px] leading-relaxed group animate-handoff">
+              <div className="flex-shrink-0 mt-0.5">
+                <div className="w-12 h-12 border border-gray-200/80 rounded-md flex items-center justify-center overflow-hidden p-0.5">
+                  <img
+                    src="/favicon.png"
+                    alt="Nexus Agent"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
               </div>
 
-              {/* Dynamic Badges */}
-              {renderRagBadges(msg)}
+              <div className="flex-1 min-w-0">
 
-              {/* ===== UPDATED MARKDOWN RENDERING SECTION ===== */}
-              <div className="text-gray-800 text-[15px] leading-7 mt-1 w-full overflow-hidden">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    // Style Tables beautifully
-                    table: ({ node, ...props }) => (
-                      <div className="my-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                        <table className="min-w-full divide-y divide-gray-200 text-sm text-left" {...props} />
-                      </div>
-                    ),
-                    th: ({ node, ...props }) => (
-                      <th className="bg-gray-50 px-4 py-3 font-semibold text-gray-700" {...props} />
-                    ),
-                    td: ({ node, ...props }) => (
-                      <td className="px-4 py-3 border-t border-gray-100 text-gray-600" {...props} />
-                    ),
-                    // Style basic text elements
-                    p: ({ node, ...props }) => <p className="mb-4 last:mb-0" {...props} />,
-                    ul: ({ node, ...props }) => <ul className="list-disc pl-5 mb-4 space-y-1" {...props} />,
-                    ol: ({ node, ...props }) => <ol className="list-decimal pl-5 mb-4 space-y-1" {...props} />,
-                    strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
-                    a: ({ node, ...props }) => <a className="text-blue-600 hover:underline" {...props} />,
-                    // Style inline code and blocks
-                    code: ({ node, inline, ...props }) => 
-                      inline ? (
-                        <code className="bg-gray-100 text-gray-800 px-1.5 py-0.5 rounded text-[13px] font-mono" {...props} />
-                      ) : (
-                        <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto my-4 text-[13px] font-mono">
-                          <code {...props} />
-                        </pre>
-                      )
-                  }}
-                >
-                  {msg.content}
-                </ReactMarkdown>
-              </div>
-              {/* ============================================== */}
+                <div className="text-gray-800 text-[14.5px] leading-7 w-full overflow-hidden">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      table: ({ node, ...props }) => (
+                        <div className="my-3.5 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                          <table className="min-w-full divide-y divide-gray-200 text-[13px] text-left" {...props} />
+                        </div>
+                      ),
+                      th: ({ node, children, ...props }) => (
+                        <th className="bg-gray-50 px-3.5 py-2.5 font-semibold text-gray-700" {...props}>
+                          {renderWithLineBreaks(children)}
+                        </th>
+                      ),
+                      td: ({ node, children, ...props }) => (
+                        <td className="px-3.5 py-2.5 border-t border-gray-100 text-gray-600 align-top leading-6" {...props}>
+                          {renderWithLineBreaks(children)}
+                        </td>
+                      ),
+                      p: ({ node, children, ...props }) => (
+                        <p className="mb-3.5 last:mb-0" {...props}>
+                          {renderWithLineBreaks(children)}
+                        </p>
+                      ),
+                      ul: ({ node, ...props }) => <ul className="list-disc pl-5 mb-3.5 space-y-1" {...props} />,
+                      ol: ({ node, ...props }) => <ol className="list-decimal pl-5 mb-3.5 space-y-1" {...props} />,
+                      li: ({ node, children, ...props }) => <li {...props}>{renderWithLineBreaks(children)}</li>,
+                      strong: ({ node, ...props }) => <strong className="font-semibold text-gray-900" {...props} />,
+                      a: ({ node, ...props }) => <a className="text-blue-600 hover:underline" {...props} />,
+                      code: ({ node, inline, ...props }) =>
+                        inline ? (
+                          <code className="bg-gray-100 text-gray-800 px-1.5 py-0.5 rounded text-[12.5px] font-mono" {...props} />
+                        ) : (
+                          <pre className="bg-gray-900 text-gray-100 p-3.5 rounded-lg overflow-x-auto my-3.5 text-[12.5px] font-mono">
+                            <code {...props} />
+                          </pre>
+                        ),
+                    }}
+                  >
+                    {sanitizeMarkdown(msg.content)}
+                  </ReactMarkdown>
+                </div>
 
-              {/* Action Buttons */}
-              {msg.role === 'assistant' && (
-                <div className="mt-2 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => handleCopy(msg.content)} className="p-1.5 text-gray-400 hover:text-gray-900 rounded" title="Copy">
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                    </svg>
+                {/* Hover Actions */}
+                <div className="mt-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+                  <button
+                    onClick={() => handleCopy(msg.content, idx)}
+                    className="p-1.5 text-gray-400 hover:text-gray-900 hover:bg-gray-200/60 rounded transition-colors active:scale-95"
+                    title="Copy response"
+                  >
+                    {copiedIdx === idx ? (
+                      <svg className="w-3.5 h-3.5 text-emerald-600 animate-like-settle" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" d="M5 13l4 4L19 7" />
+                      </svg>
+                    ) : (
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                      </svg>
+                    )}
                   </button>
-                  <button onClick={() => onFeedback && onFeedback(msg.$id || msg.id, msg.feedback === 'like' ? null : 'like')} className={`p-1.5 rounded ${msg.feedback === 'like' ? 'text-emerald-600 bg-emerald-50' : 'text-gray-400 hover:text-emerald-600'}`}>
-                    <svg className="w-4 h-4" fill={msg.feedback === 'like' ? 'currentColor' : 'none'} stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.5" />
+                  <button
+                    onClick={() => onFeedback && onFeedback(msg.$id || msg.id, msg.feedback === 'like' ? null : 'like')}
+                    className={`p-1.5 rounded transition-colors active:scale-95 ${
+                      msg.feedback === 'like'
+                        ? 'text-emerald-600 bg-emerald-50'
+                        : 'text-gray-400 hover:text-emerald-600 hover:bg-gray-200/60'
+                    }`}
+                    title="Mark helpful"
+                  >
+                    <svg
+                      className={`w-3.5 h-3.5 ${msg.feedback === 'like' ? 'animate-like-settle' : ''}`}
+                      fill={msg.feedback === 'like' ? 'currentColor' : 'none'}
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.9" d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.5" />
                     </svg>
                   </button>
                 </div>
-              )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        )}
 
+        {/* Skeleton Handoff Loader */}
         {loading && (
-          <div className="flex gap-4 w-full animate-pulse">
-            <div className="w-8 h-8 bg-gray-200 rounded-lg" />
-            <div className="flex-1 pt-2.5 flex items-center gap-1.5">
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-              <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+          <div className="flex items-start gap-3.5 w-full animate-handoff">
+            <div className="w-7 h-7 bg-gray-900 rounded-md flex items-center justify-center text-white flex-shrink-0 mt-0.5">
+              <svg className="w-3.5 h-3.5 animate-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
+            <div className="flex-1 min-w-0 space-y-2.5 pt-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-gray-900 font-semibold text-[12px]">Nexus Agent</span>
+                <span className="text-[10px] font-medium text-gray-400">Thinking...</span>
+              </div>
+              <div className="h-3 w-11/12 rounded skeleton-line" />
+              <div className="h-3 w-4/5 rounded skeleton-line" />
+              <div className="h-3 w-3/5 rounded skeleton-line" />
             </div>
           </div>
         )}

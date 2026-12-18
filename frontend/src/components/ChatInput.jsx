@@ -5,15 +5,18 @@ export default function ChatInput({ query, setQuery, handleChat, loading }) {
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
 
-  // Auto-focus input on load
   useEffect(() => {
     inputRef.current?.focus();
-    
-    // Cleanup active listening if component unmounts
     return () => {
       if (recognitionRef.current) recognitionRef.current.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (!query && inputRef.current) {
+      inputRef.current.style.height = 'auto';
+    }
+  }, [query]);
 
   const toggleListening = () => {
     if (isListening) {
@@ -34,52 +37,43 @@ export default function ChatInput({ query, setQuery, handleChat, loading }) {
     recognition.interimResults = true;
 
     recognition.onresult = (event) => {
-      // Compile the speech results into a single string
       const transcript = Array.from(event.results)
-        .map(result => result[0])
-        .map(result => result.transcript)
+        .map((result) => result[0])
+        .map((result) => result.transcript)
         .join('');
-      
+
       setQuery(transcript);
-      
-      // Auto-resize the text area as words come in
+
       if (inputRef.current) {
         inputRef.current.style.height = 'auto';
-        inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 200)}px`;
+        inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 180)}px`;
       }
     };
 
-    recognition.onerror = (event) => {
-      console.error("Speech recognition error", event.error);
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
 
     recognition.start();
     setIsListening(true);
   };
 
   return (
-    <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#FAFAFA] via-[#FAFAFA] to-transparent pt-12 pb-8 px-4 pointer-events-none">
-      <div className="max-w-3xl mx-auto relative pointer-events-auto">
-        
-        <form 
-          onSubmit={handleChat} 
-          className="relative flex items-end bg-white/80 backdrop-blur-xl border border-gray-200 shadow-xl shadow-gray-200/50 rounded-2xl overflow-hidden focus-within:ring-2 focus-within:ring-gray-900/20 focus-within:border-gray-900 transition-all duration-300"
+    <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-[#FAFAFA] via-[#FAFAFA]/95 to-transparent pt-10 pb-6 px-6 pointer-events-none">
+      <div className="max-w-3xl mx-auto pointer-events-auto">
+        <form
+          onSubmit={handleChat}
+          className="flex items-end gap-2 bg-white border border-gray-200/90 shadow-sm rounded-xl px-3 py-2 focus-within:border-gray-900 focus-within:shadow-md transition-all duration-150"
         >
           <textarea
             ref={inputRef}
-            placeholder={isListening ? "Listening..." : "Message your agent..."}
-            className="w-full max-h-[200px] bg-transparent pl-5 pr-24 py-4 text-[15px] focus:outline-none text-gray-900 resize-none overflow-y-auto leading-relaxed placeholder-gray-400"
+            placeholder={isListening ? 'Listening...' : 'Message your agent...'}
+            className="flex-1 min-h-[36px] max-h-[180px] bg-transparent pl-2 pr-1 py-1.5 text-[14.5px] focus:outline-none text-gray-900 resize-none overflow-y-auto leading-6 placeholder-gray-400"
             rows="1"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               e.target.style.height = 'auto';
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 200)}px`;
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -89,44 +83,64 @@ export default function ChatInput({ query, setQuery, handleChat, loading }) {
             }}
             disabled={loading}
           />
-          
-          <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
-            {/* Microphone Button */}
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {/* Crisp Modern Microphone Icon */}
             <button
               type="button"
               onClick={toggleListening}
               disabled={loading}
-              className={`p-2 rounded-xl transition-all duration-200 flex items-center justify-center ${
-                isListening 
-                  ? 'bg-red-50 text-red-500 hover:bg-red-100 animate-pulse' 
-                  : 'bg-transparent text-gray-400 hover:bg-gray-100 hover:text-gray-900'
+              className={`w-9 h-9 rounded-lg transition-all duration-150 flex items-center justify-center active:scale-95 ${
+                isListening
+                  ? 'bg-red-50 text-red-600 ring-1 ring-red-200 animate-pulse'
+                  : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'
               }`}
-              title="Dictate message"
+              title={isListening ? 'Stop dictation' : 'Voice input'}
             >
-              <svg className="w-5 h-5" fill={isListening ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 10v2a7 7 0 01-14 0v-2m7 6v4m-3-4h6M12 4a3 3 0 00-3 3v4a3 3 0 006 0V7a3 3 0 00-3-3z" />
+              <svg
+                className="w-5 h-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.85"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="9" y="2.5" width="6" height="11" rx="3" fill={isListening ? 'currentColor' : 'none'} />
+                <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+                <line x1="9" y1="21" x2="15" y2="21" />
               </svg>
             </button>
 
-            {/* Send Button */}
+            {/* Larger, Centered Send Button */}
             <button
               type="submit"
               disabled={loading || !query.trim()}
-              className="p-2 bg-gray-900 text-white rounded-xl hover:bg-gray-800 disabled:bg-gray-100 disabled:text-gray-400 transition-all duration-200 shadow-sm disabled:shadow-none hover:scale-105 active:scale-95 flex items-center justify-center"
+              className="group w-9 h-9 bg-gray-900 text-white rounded-lg hover:bg-gray-800 disabled:bg-gray-100 disabled:text-gray-400 transition-all duration-150 active:scale-95 flex items-center justify-center"
+              title="Send message"
             >
               {loading ? (
-                <svg className="w-5 h-5 animate-spin text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                <svg className="w-5 h-5 animate-spin text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3.5" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
               ) : (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+                <svg
+                  className="w-5 h-5 transition-transform duration-150 group-hover:-translate-y-0.5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
                 </svg>
               )}
             </button>
           </div>
         </form>
-        
-        <div className="text-center mt-3">
-          <span className="text-[11px] text-gray-400 font-medium tracking-wide">
+
+        <div className="text-center mt-2.5">
+          <span className="text-[11px] text-gray-400 font-medium">
             Nexus AI can make mistakes. Verify critical logic.
           </span>
         </div>

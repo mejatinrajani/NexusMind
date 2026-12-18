@@ -46,6 +46,34 @@ export default function App() {
   };
 
   const previousSyncStatus = useRef(false);
+  // Tab pill glide measurement
+  const chatTabRef = useRef(null);
+  const configTabRef = useRef(null);
+  const [pillStyle, setPillStyle] = useState({ left: 0, width: 0, ready: false });
+  const [pillStretch, setPillStretch] = useState(null); // 'left' | 'right' | null
+
+  useEffect(() => {
+    const activeEl = activeTab === 'chat' ? chatTabRef.current : configTabRef.current;
+    if (!activeEl) return;
+    setPillStyle({ left: activeEl.offsetLeft, width: activeEl.offsetWidth, ready: true });
+  }, [activeTab, uploadedDocs.length, activeBotId, bots.length]);
+
+  const handleTabSwitch = (nextTab) => {
+    if (nextTab === activeTab) return;
+    setPillStretch(nextTab === 'configure' ? 'right' : 'left');
+    setActiveTab(nextTab);
+    setTimeout(() => setPillStretch(null), 170);
+  };
+
+  // Subtle magnetic lean for the View Knowledge Graph button
+  const [magOffset, setMagOffset] = useState({ x: 0, y: 0 });
+  const handleMagMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const dy = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    setMagOffset({ x: dx * 3.5, y: dy * 2.5 });
+  };
+  const resetMag = () => setMagOffset({ x: 0, y: 0 });
   const BACKEND_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1').replace(/\/$/, '');
   const currentBot = bots.find(b => b.$id === activeBotId) || null;
 
@@ -307,7 +335,6 @@ export default function App() {
 
   // 🛠️ WORKSPACE ACTION: Delete Chatbot
   const handleDeleteChatbot = async (botId) => {
-    if (!window.confirm("Are you sure you want to delete this agent? This cannot be undone.")) return;
     try {
       await databases.deleteDocument(CONFIG.DATABASE_ID, CONFIG.COLLECTIONS.CHATBOTS, botId);
       setBots(prev => prev.filter(b => b.$id !== botId));
@@ -336,7 +363,6 @@ export default function App() {
 
   // 🛠️ WORKSPACE ACTION: Delete Thread (Session)
   const handleDeleteThread = async (threadId) => {
-    if (!window.confirm("Delete this chat session? This cannot be undone.")) return;
     try {
       await databases.deleteDocument(CONFIG.DATABASE_ID, CONFIG.COLLECTIONS.THREADS, threadId);
       
@@ -569,7 +595,7 @@ if (isPublicBotRoute) {
       
       <div className="flex-1 flex flex-col h-full relative bg-white">
         {/* Top Header Controls */}
-        <div className="h-14 border-b border-gray-100 px-8 flex items-center justify-between z-20 bg-white/80 backdrop-blur-md">
+        <div className="h-14 border-b px-8 flex items-center justify-between z-20 bg-white/80 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <span className="text-sm font-semibold text-gray-900">{currentBot ? currentBot.name : 'Select or Create an Agent'}</span>
             {isSyncing && (
@@ -581,34 +607,55 @@ if (isPublicBotRoute) {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* The Graph Visualizer Button */}
-            <button 
+            {/* Magnetic View Knowledge Graph Button (button leans, label leans slightly further) */}
+            <button
               onClick={() => setIsGraphOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl hover:bg-emerald-100 transition-colors shadow-sm"
+              onMouseMove={handleMagMove}
+              onMouseLeave={resetMag}
+              style={{
+                transform: `translate3d(${magOffset.x}px, ${magOffset.y}px, 0)`,
+                transition: magOffset.x === 0 && magOffset.y === 0 ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)' : 'transform 60ms linear',
+              }}
+              className="flex items-center gap-2 px-3.5 py-1.5 text-[12px] font-semibold text-emerald-700 bg-emerald-50/80 border border-emerald-200/80 rounded-lg hover:bg-emerald-100/80 active:scale-[0.98] transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-              View Knowledge Graph
+              <span
+                className="flex items-center gap-1.5 pointer-events-none"
+                style={{
+                  transform: `translate3d(${magOffset.x * 0.45}px, ${magOffset.y * 0.45}px, 0)`,
+                  transition: magOffset.x === 0 && magOffset.y === 0 ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)' : 'transform 60ms linear',
+                }}
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+                View Knowledge Graph
+              </span>
             </button>
           </div>
-          
+
           {currentBot && (
-            <div className="flex bg-gray-100 p-0.5 rounded-lg border border-gray-200/50">
-              <button 
+            <div className="flex items-center bg-gray-100/80 p-0.5 rounded-lg border border-gray-200/70">
+              <button
                 onClick={() => setActiveTab('chat')}
-                disabled={uploadedDocs.length === 0 || isSyncing} 
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
-                  activeTab === 'chat' 
-                    ? 'bg-white text-gray-900 shadow-sm' 
-                    : (uploadedDocs.length === 0 || isSyncing)
+                disabled={uploadedDocs.length === 0 || isSyncing}
+                className={`px-3 py-1 text-[12px] font-medium rounded-md transition-colors ${
+                  activeTab === 'chat'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : uploadedDocs.length === 0 || isSyncing
                       ? 'text-gray-300 cursor-not-allowed'
                       : 'text-gray-500 hover:text-gray-900'
                 }`}
               >
                 Playground Engine
               </button>
-              <button 
+
+              <button
                 onClick={() => setActiveTab('configure')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${activeTab === 'configure' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                className={`px-3 py-1 text-[12px] font-medium rounded-md transition-colors ${
+                  activeTab === 'configure'
+                    ? 'bg-white text-gray-900 shadow-sm'
+                    : 'text-gray-500 hover:text-gray-900'
+                }`}
               >
                 Knowledge ({uploadedDocs.length}) & Prompts
               </button>
