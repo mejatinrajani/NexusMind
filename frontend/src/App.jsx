@@ -39,9 +39,10 @@ export default function App() {
   const [vectorStatus, setVectorStatus] = useState('offline');
   const [graphStatus, setGraphStatus] = useState('offline');
   
+  // 1. Fix the toast timeout (3000ms = 3s)
   const showToast = (message) => {
     setToast(message);
-    setTimeout(() => setToast(null), 3000000);
+    setTimeout(() => setToast(null), 3000);
   };
 
   const previousSyncStatus = useRef(false);
@@ -156,63 +157,106 @@ export default function App() {
     fetchMessages();
   }, [activeThreadId]);
 
-// 5. GLOBAL POLLING LOOP: Monitor Engine Synchronization Statuses & True Health
+  //// 5A. HEALTH CHECK: Run once on boot and every 60s (avoids hammering Chroma/Neo4j init)
   useEffect(() => {
-    if (!activeBotId) return;
-    let intervalId;
-
-    const checkStatus = async () => {
+    const checkHealth = async () => {
       try {
-        // 🚀 Fetch BOTH the bot's ingestion status and the system's database health concurrently
-        const [botRes, healthRes] = await Promise.all([
-          fetch(`${BACKEND_URL}/bots/${activeBotId}/status`),
-          fetch(`${BACKEND_URL}/health`)
-        ]);
-
-        if (!botRes.ok) throw new Error("Backend returned error status");
-        
-        const botData = await botRes.json();
-        
-        // --- 1. Update Database Health Badges ---
+        const healthRes = await fetch(`${BACKEND_URL}/health`);
         if (healthRes.ok) {
           const healthData = await healthRes.json();
           setEngineStatus(healthData.engine);
-          setVectorStatus(healthData.vector); 
-          setGraphStatus(healthData.graph);   // Will now turn 'offline' if local Neo4j is closed!
+          setVectorStatus(healthData.vector);
+          setGraphStatus(healthData.graph);
         } else {
           setEngineStatus('offline');
           setVectorStatus('offline');
           setGraphStatus('offline');
         }
+      } catch {
+        setEngineStatus('offline');
+        setVectorStatus('offline');
+        setGraphStatus('offline');
+      }
+    };
 
-        // --- 2. Update Syncing/Ingestion Status ---
+    checkHealth();
+    const healthInterval = setInterval(checkHealth, 60000);
+    return () => clearInterval(healthInterval);
+  }, [BACKEND_URL]);
+
+  // Keep ref aligned whenever BotCreator triggers setIsSyncing(true)
+  useEffect(() => {
+    if (isSyncing) {
+      previousSyncStatus.current = true;
+    }
+  }, [isSyncing]);
+
+  // 5B. BOT SYNC POLLING: Check status on bot switch & every 3s while syncing
+  useEffect(() => {
+    if (!activeBotId) return;
+  
+    const checkBotStatus = async () => {
+      try {
+        const botRes = await fetch(`${BACKEND_URL}/bots/${activeBotId}/status`);
+        if (!botRes.ok) throw new Error('Status check failed');
+      
+        const botData = await botRes.json();
         const processing = botData.status === 'processing' || botData.status === 'ingesting';
         setIsSyncing(processing);
-
-        if (previousSyncStatus.current === true && !processing) {
+      
+        if (!processing) {
+          const justFinished = previousSyncStatus.current === true;
+        
           const docRes = await databases.listDocuments(
             CONFIG.DATABASE_ID,
             CONFIG.COLLECTIONS.DOCUMENTS,
             [Query.equal('chatbot_id', activeBotId)]
           );
-          setUploadedDocs(docRes.documents);
-          setActiveTab('chat');
+        
+          const hasStaleProcessing = docRes.documents.some((d) => d.status === 'processing');
+        
+          if (justFinished || hasStaleProcessing) {
+            const updatedDocs = await Promise.all(
+              docRes.documents.map(async (doc) => {
+                if (doc.status === 'processing') {
+                  try {
+                    return await databases.updateDocument(
+                      CONFIG.DATABASE_ID,
+                      CONFIG.COLLECTIONS.DOCUMENTS,
+                      doc.$id,
+                      { status: 'ready' }
+                    );
+                  } catch (updateErr) {
+                    console.error(`Appwrite update failed for doc ${doc.$id}:`, updateErr);
+                    return { ...doc, status: 'ready' };
+                  }
+                }
+                return doc;
+              })
+            );
+            setUploadedDocs(updatedDocs);
+          }
+        
+          if (justFinished) {
+            setActiveTab('chat');
+            showToast('Knowledge base synced and ready');
+          }
         }
+      
         previousSyncStatus.current = processing;
       } catch (err) {
-        // Backend is completely unreachable (e.g., Python server crashed)
-        setEngineStatus('offline');
-        setVectorStatus('offline');
-        setGraphStatus('offline');
+        console.error('Status poll failed:', err);
         setIsSyncing(false);
       }
     };
-
-    checkStatus();
-    intervalId = setInterval(checkStatus, 3000000); // Re-checks every 3 seconds
+  
+    checkBotStatus();
+  
+    if (!isSyncing) return;
+    const intervalId = setInterval(checkBotStatus, 3000);
     return () => clearInterval(intervalId);
-  }, [activeBotId, BACKEND_URL]);
-
+  }, [activeBotId, isSyncing, BACKEND_URL]);
+  
   // 🛠️ WORKSPACE ACTION: Create a Brand New Agent Instance
   const handleCreateChatbot = async (name, prompt) => {
     try {

@@ -51,7 +51,7 @@ export default function BotCreator({ currentBot, BACKEND_URL, uploadedDocs = [],
       currentBot.system_prompt = prompt;
       
       setSaveStatus('success');
-      setTimeout(() => setSaveStatus(null), 3000000);
+      setTimeout(() => setSaveStatus(null), 3000);
     } catch (err) {
       setSaveStatus('error');
     } finally {
@@ -271,7 +271,7 @@ export default function BotCreator({ currentBot, BACKEND_URL, uploadedDocs = [],
             ) : (
               <div className={`relative group border border-dashed rounded-xl p-8 text-center transition-all duration-200 ${files.length > 0 ? 'border-gray-900 bg-gray-50' : 'border-gray-200 hover:border-gray-400 bg-white cursor-pointer'}`}>
                 <input 
-                  type="file" multiple accept=".pdf,.txt,.docx"
+                  type="file" multiple accept=".pdf,.txt,.md,.docx,.csv,.json,.png,.jpg,.jpeg"
                   className="absolute inset-0 opacity-0 cursor-pointer disabled:cursor-not-allowed"
                   onChange={(e) => { setFiles(Array.from(e.target.files)); setUploadError(''); }}
                   disabled={isUploading}

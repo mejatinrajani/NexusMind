@@ -79,40 +79,26 @@ class BotCreateRequest(BaseModel):
     system_prompt: str
 
 def process_uploaded_document(file_path: str, chatbot_id: str, original_filename: str):
-    """
-    Background worker that extracts text, embeds vectors, and builds the knowledge graph.
-    """
     logger.info(f"Starting background ingestion for file: {original_filename} into chatbot: {chatbot_id}")
-    
+
     try:
-        # 1. Parse Document into Chunks
         parser = UniversalParser()
         chunks = parser.process_file(file_path)
-        
+
         if not chunks:
             logger.warning(f"No text extracted from {original_filename}. Ingestion aborted.")
             return
 
-        # 2. Access the hybrid extractor (handles BOTH Neo4j and ChromaDB safely)
         graph_extractor = GraphExtractor()
-        
-        # 3. Process each chunk
-        successful_chunks = 0
-        for chunk in chunks:
-            # write_chunk_to_graph now handles the try/except for BOTH databases.
-            # It returns True if at least ONE database succeeded.
-            success = graph_extractor.write_chunk_to_graph(chatbot_id=chatbot_id, chunk_data=chunk)
-            if success:
-                successful_chunks += 1
-            else:
-                logger.error(f"Chunk {chunk['id']} completely failed across both databases.")
-        
-        logger.info(f"Ingestion complete for {original_filename}. {successful_chunks}/{len(chunks)} chunks secured.")
-        
+        vector_ok, graph_ok = graph_extractor.ingest_chunks(chatbot_id=chatbot_id, chunks=chunks)
+
+        logger.info(
+            f"Ingestion complete for {original_filename}. "
+            f"Chunks: {len(chunks)} | Vector: {vector_ok} | Graph: {graph_ok}"
+        )
     except Exception as e:
         logger.error(f"Background ingestion failed for {original_filename}: {str(e)}", exc_info=True)
     finally:
-        # Clean up the temporary file from the hard drive
         if os.path.exists(file_path):
             os.remove(file_path)
             logger.info(f"Cleaned up temporary file: {file_path}")
@@ -143,12 +129,8 @@ async def upload_multiple_documents(
     chatbot_id: str = Form(...),
     files: List[UploadFile] = File(...)
 ):
-    """
-    Uploads multiple documents simultaneously and queues them for batch extraction.
-    """
     logger.info(f"Received batch upload of {len(files)} files for chatbot '{chatbot_id}'.")
     
-    # Ensure temporary directory exists
     temp_dir = settings.DATA_DIR / "temp_uploads"
     os.makedirs(temp_dir, exist_ok=True)
     
@@ -156,7 +138,6 @@ async def upload_multiple_documents(
     original_filenames = []
     
     try:
-        # 1. Safely save all files to disk first
         for file in files:
             temp_file_path = temp_dir / f"{chatbot_id}_{file.filename}"
             with open(temp_file_path, "wb") as buffer:
@@ -164,8 +145,10 @@ async def upload_multiple_documents(
                 
             saved_file_paths.append(str(temp_file_path))
             original_filenames.append(file.filename)
-            
-        # 2. Queue the background processing
+
+        # Mark as syncing BEFORE returning 200 OK to prevent polling race condition
+        active_sync_tasks.add(chatbot_id)
+
         background_tasks.add_task(
             process_batch_documents,
             file_paths=saved_file_paths,
@@ -180,6 +163,7 @@ async def upload_multiple_documents(
             "chatbot_id": chatbot_id
         }
     except Exception as e:
+        active_sync_tasks.discard(chatbot_id)
         logger.error(f"Failed to process batch file upload: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to process batch upload.")
 
@@ -270,11 +254,14 @@ async def chat_with_agent(request: ChatRequest):
     
     initial_state = {
         "question": request.question,
+        "chat_history": request.chat_history,
         "chatbot_id": request.chatbot_id,
         "datasource": "",
         "documents": "",
         "steps": ["received_query"],
-        "generation": ""
+        "retry_count": 0,
+        "is_verified": False,
+        "generation": "",
     }
     
     try:
@@ -360,7 +347,7 @@ async def get_bot_graph(chatbot_id: str):
                 links_list.append({
                     "source": src_id,
                     "target": tgt_id,
-                    "label": rel.type
+                    "label": rel.get("type") or rel.type,
                 })
 
         return {
