@@ -625,9 +625,9 @@ if (isPublicBotRoute) {
                   transition: magOffset.x === 0 && magOffset.y === 0 ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)' : 'transform 60ms linear',
                 }}
               >
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                {/* <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
+                </svg> */}
                 View Knowledge Graph
               </span>
             </button>
